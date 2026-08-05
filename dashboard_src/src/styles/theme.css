@@ -1,0 +1,111 @@
+/* ---------------------------------------------------------------------------
+ * 테마 토큰 — 색·반경·이징의 유일한 정의처.
+ * Navy(#0F172A) + White + Electric Blue(#3B82F6) 팔레트 (라이트/다크 쌍).
+ * ------------------------------------------------------------------------- */
+
+:root {
+  /* 배경은 순백 대신 눈부심을 줄인 연한 블루그레이(#EDF1F7), 카드는 살짝 낮춘 흰색. */
+  --background: 216 42% 95%;
+  --foreground: 222.2 47.4% 11.2%;
+  --card: 210 40% 99.2%;
+  --card-foreground: 222.2 47.4% 11.2%;
+  --popover: 210 40% 99.2%;
+  --popover-foreground: 222.2 47.4% 11.2%;
+  --primary: 217.2 91.2% 59.8%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 214 36% 93%;
+  --secondary-foreground: 222.2 47.4% 11.2%;
+  --muted: 214 36% 93%;
+  --muted-foreground: 215.4 18% 44%;
+  --accent: 216 82% 94%;
+  --accent-foreground: 222.2 47.4% 11.2%;
+  --destructive: 0 61.3% 52.4%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 215 30% 88%;
+  --input: 213 27% 82%;
+  --ring: 217.2 91.2% 59.8%;
+  --radius: 0.625rem;
+
+  /* dataviz series hues — validate_palette.js 통과 세트 (light, surface #fff).
+     Direct labels on every bar/meter satisfy the light-mode contrast relief. */
+  --viz-blue: #3b82f6;        /* electric blue — 브랜드 주조색 */
+  --viz-blue-track: #dbeafe;
+  --viz-aqua: #0d9488;
+  --viz-aqua-track: #c6f1ec;
+  --viz-violet: #8b5cf6;
+  --viz-violet-track: #ede9fe;
+  --viz-orange: #e8702a;
+  --viz-orange-track: #fadfcb;
+  --viz-magenta: #d65db1;
+  --viz-magenta-track: #f7d9ec;
+  --viz-muted-bar: #cbd5e1;   /* "미확인" 등 무채색 막대 */
+  --viz-grid: #e2e8f0;
+  --viz-axis: #cbd5e1;
+  --ink-muted: #64748b;
+  --status-good: #0ca30c;
+  --status-warning: #eda100;
+  --status-serious: #ec835a;
+  --status-critical: #d93b4a;
+  --delta-good: #006300;
+
+  /* YoY 증감 (한국 금융 관례: 상승 빨강 · 하락 파랑) */
+  --delta-up: #e0393f;
+  --delta-down: #2563eb;
+
+  /* header brand band — flat navy (#0F172A 기준, 미세한 깊이만).
+     라이트/다크 공용이라 선택 메뉴 색도 한 값으로 둔다.
+     #2563EB = 흰 글자 대비 5.17:1 (WCAG AA 통과) */
+  --brand-deep: #0f172a;
+  --brand-mid: #131e38;
+  --brand-glow: #1a2b4f;
+  --nav-active: #2563eb;
+
+  /* motion vocabulary — 기본 CSS 이징은 약해서 커스텀 커브 사용 */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dark {
+  /* navy 기반 다크 서피스 — 배경(#232E41)을 카드/조회필터 톤(#253246)에 맞춰
+     한 화면으로 읽히게 하고, 카드는 테두리·그림자로 구분한다. */
+  --background: 217 30% 19.5%;
+  --foreground: 213 33% 96%;
+  --card: 217 30% 21%;
+  --card-foreground: 213 33% 96%;
+  --popover: 217 30% 21%;
+  --popover-foreground: 213 33% 96%;
+  --primary: 218.4 100% 65.1%;
+  --primary-foreground: 222.2 47.4% 11.2%;
+  --secondary: 217 27% 27%;
+  --secondary-foreground: 213 33% 96%;
+  --muted: 217 27% 27%;
+  --muted-foreground: 215 27% 78%;
+  --accent: 217 27% 30%;
+  --accent-foreground: 213 33% 96%;
+  --destructive: 0 61.3% 52.4%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 217 24% 32%;
+  --input: 217 24% 36%;
+  --ring: 218.4 100% 65.1%;
+
+  /* dataviz series hues — validate_palette.js 통과 세트 (dark, surface #263246) */
+  --viz-blue: #4d8dff;
+  --viz-blue-track: #2b4d8a;
+  --viz-aqua: #1fa38e;
+  --viz-aqua-track: #1a564a;
+  --viz-violet: #8f7ff0;
+  --viz-violet-track: #423e85;
+  --viz-orange: #d96e30;
+  --viz-orange-track: #683d22;
+  --viz-magenta: #d45ba8;
+  --viz-magenta-track: #683352;
+  --viz-muted-bar: #56637d;
+  --viz-grid: #35445e;
+  --viz-axis: #52627e;
+  --ink-muted: #adbaca;
+  --status-warning: #fab219;
+  --delta-good: #0ca30c;
+  --delta-up: #f1575e;
+  --delta-down: #5b9bff;
+}

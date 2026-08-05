@@ -1,0 +1,128 @@
+/* ---------------------------------------------------------------------------
+ * 모션 — 히어로 성좌, 부유, 뷰 전환, 접기/펼치기. 감속 모션 대응 포함.
+ * ------------------------------------------------------------------------- */
+
+/* 히어로 정적 성좌 — 성좌선 그리기 + 나침반 점등 (감속 모션에서는 최종 상태로 고정) */
+.pyx-draw {
+  stroke-dasharray: var(--len);
+  stroke-dashoffset: var(--len);
+  animation: pyx-draw 1.6s cubic-bezier(0.4, 0, 0.2, 1) 1.1s forwards;
+}
+@keyframes pyx-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.pyx-fade {
+  animation: pyx-fade 1.3s ease-out 2.1s backwards;
+}
+@keyframes pyx-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pyx-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .pyx-fade {
+    animation: none;
+  }
+}
+
+/* 히어로 정적 폴백 — 아주 느린 상하 부유 (감속 모션에서는 정지) */
+.hero-float {
+  animation: hero-float 11s ease-in-out infinite;
+}
+/* transform이 아니라 translate 속성을 쓴다 —
+   모바일 중앙정렬(-translate-x-1/2)의 transform을 덮어쓰지 않도록 */
+@keyframes hero-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-float {
+    animation: none;
+  }
+}
+
+/* 뷰 전환 진입 모션 — 살짝 아래에서 떠오르며 페이드 인.
+   transform/opacity만 애니메이션 (컴포지터 전용 속성). */
+.anim-rise {
+  animation: rise 240ms var(--ease-out-strong) both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Radix Collapsible 펼침/접힘 — 닫힘이 열림보다 빠르게 (비대칭 타이밍) */
+.collapse-anim {
+  overflow: hidden;
+}
+.collapse-anim[data-state="open"] {
+  animation: collapse-down 220ms var(--ease-out-strong);
+}
+.collapse-anim[data-state="closed"] {
+  animation: collapse-up 160ms var(--ease-out-strong);
+}
+@keyframes collapse-down {
+  from {
+    height: 0;
+    opacity: 0.4;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+}
+@keyframes collapse-up {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0.4;
+  }
+}
+
+/* 감소된 모션: 이동은 제거하고 이해를 돕는 페이드만 유지 */
+@media (prefers-reduced-motion: reduce) {
+  .anim-rise {
+    animation: rise-fade 180ms ease both;
+  }
+  .collapse-anim[data-state="open"],
+  .collapse-anim[data-state="closed"] {
+    animation: none;
+  }
+  /* 상세 시트: 슬라이드 대신 짧은 페이드 (tailwindcss-animate 변수 재정의).
+     tw-merge가 커스텀 클래스를 제거하므로 Radix 시트 고유의 속성 조합으로 선택 */
+  [role="dialog"][data-state] {
+    --tw-enter-translate-x: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-enter-opacity: 0 !important;
+    --tw-exit-opacity: 0 !important;
+    animation-duration: 200ms !important;
+  }
+}
+@keyframes rise-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

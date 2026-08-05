@@ -1,0 +1,21 @@
+.env
+.env.*
+!.env.example
+
+.venv/
+venv/
+
+__pycache__/
+*.py[cod]
+
+# JavaScript dependencies and generated local artifacts
+node_modules/
+outputs/
+dashboard_src/dist/
+dashboard_src/dist-static/
+dashboard_src/.parcel-cache/
+dashboard_src/parcel-dist/
+dashboard_src/bundle.html
+
+# Pipeline outputs
+data/pipeline_runs/

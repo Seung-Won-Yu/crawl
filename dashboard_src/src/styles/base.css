@@ -1,0 +1,40 @@
+/* ---------------------------------------------------------------------------
+ * 문서 기본 — 리셋, 타이포그래피, 전역 스크롤 동작.
+ * ------------------------------------------------------------------------- */
+
+* {
+  @apply border-border;
+}
+
+html {
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+}
+
+body {
+  @apply bg-background text-foreground antialiased;
+}
+
+/* sticky 헤더 높이만큼 앵커 이동 지점을 내려 헤더에 가려지지 않게 한다.
+   (스크롤 스냅은 쓰지 않는다 — 지점이 촘촘해 스크롤이 걸리는 문제가 있었다) */
+html {
+  scroll-padding-top: 88px;
+}
+@media (min-width: 1024px) {
+  html {
+    scroll-padding-top: 108px;
+  }
+}
+
+/* 페이지 세로 스크롤바 숨김 — 진행률은 헤더 하단 진행 바가 보여준다.
+   루트에만 적용하므로 내부 스크롤 영역(로그·표·상세 시트)은 그대로 유지된다.
+   휠·키보드·터치 스크롤은 모두 정상 동작한다. */
+html {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}

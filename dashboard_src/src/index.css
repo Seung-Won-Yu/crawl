@@ -1,0 +1,22 @@
+/* ---------------------------------------------------------------------------
+ * 스타일 진입점 — 캐스케이드 순서만 정의한다. 실제 스타일은 styles/ 아래에.
+ *
+ *   theme.css       색·반경·이징 토큰 (라이트/다크)
+ *   base.css        리셋·타이포·전역 스크롤
+ *   components.css  페이지 워시·브랜드 밴드·기능 흐름 캔버스
+ *   animations.css  모션 (감속 모션 대응 포함)
+ *
+ * 순서 의미: base → 커스텀 base → components → 커스텀 components/모션 → utilities.
+ * utilities가 마지막이므로 Tailwind 유틸리티 클래스가 항상 우선한다.
+ * (@import 인라인은 postcss.config.js의 postcss-import가 수행)
+ * ------------------------------------------------------------------------- */
+
+@import "tailwindcss/base";
+@import "./styles/theme.css";
+@import "./styles/base.css";
+
+@import "tailwindcss/components";
+@import "./styles/components.css";
+@import "./styles/animations.css";
+
+@import "tailwindcss/utilities";
