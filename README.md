@@ -26,47 +26,42 @@ npm run demo
 
 터미널에 나온 주소를 열면 지어낸 기업 72개로 모든 화면을 볼 수 있다. 실제 기업 정보는 들어 있지 않다.
 
-## 2. 설치
+## 2. 켜기
 
-- Python 3.11 이상
-- Node.js 22 권장 (20.19 이상이면 빌드된다)
-- PostgreSQL 16
+먼저 깔아 둘 것 (컴퓨터마다 한 번):
+
+- Python 3.12 또는 3.11 (3.13부터는 `requirements.txt`의 numpy가 바로 설치되지 않는다)
+- Node.js 22 권장 (20.19 이상이면 된다)
+- PostgreSQL 16 — 설치할 때 정한 비밀번호를 적어 둔다
 - Chrome 또는 Edge — 자바스크립트로 그려지는 홈페이지를 읽을 때 쓴다. 없으면 그 기업의 연락처를 덜 찾는다
 
-macOS / Linux:
+그다음은 켤 때마다 파일 하나만 더블클릭한다. 필요한 것을 설치하고, 화면을 만들고, 서버를 켜고, 브라우저를 연다.
+두 번째부터는 바뀐 것만 다시 하므로 바로 켜진다.
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-cd dashboard_src && npm ci && npm run build && cd ..
-```
+| | 더블클릭 | 명령으로 |
+|---|---|---|
+| Windows | `start.bat` | `py -3 start.py` |
+| macOS | `start.command` | `python3 start.py` |
+| Linux | | `python3 start.py` |
 
-Windows (PowerShell):
+주소는 **http://127.0.0.1:8000**. 끌 때는 그 창에서 Ctrl+C를 누른다. 포트를 바꾸려면 환경변수 `PYXIS_PORT`를 준다.
+새 버전을 받은 뒤에는 서버를 껐다가 같은 파일로 다시 켜고, **연결 설정 → DB 준비 → 다시 실행**을 한 번 누른다.
 
-```powershell
-py -3.11 -m venv .venv; .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-cd dashboard_src; npm ci; npm run build; cd ..
-```
+## 3. 연결하고 자료 준비하기
 
-`.env`에 `POSTGRES_PASSWORD`와 `API_SERVICE_KEY`(공공데이터포털)를 채운다. 나머지 항목은 `.env.example`에 설명이 있다.
-빈 PostgreSQL이라면 DB·계정·테이블을 만든다. 이미 있는 테이블의 내용은 지우지 않는다.
+대시보드의 **연결 설정**에서 위에서부터 차례로 한다. 명령을 외울 필요가 없다.
 
-```bash
-python restore_local_database.py            # 무엇을 할지 보기
-python restore_local_database.py --apply
-```
+1. **DB 연결** — PostgreSQL 비밀번호를 넣고 *저장하고 연결 확인*
+2. **공공데이터포털 API 키** — 화면의 링크에서 세 자료의 활용신청을 하고, 일반 인증키를 넣고 *저장하고 키 확인*
+3. **자료 준비** — *DB 준비* → *목록 받기* → *재무 받기* → *데이터 수집 열기*. 파란 버튼이 다음에 할 일이다
 
-## 3. 대시보드 켜기
+- 중간에 멈추거나 실패하면 이유가 그 단계에 표시된다. *이어서 하기*를 누르면 끝난 부분은 건너뛴다.
+- 기업 목록과 재무는 언제든 다시 받아도 된다. 모아 둔 연락처는 지워지지 않는다.
+- 자료 준비와 연락처 수집은 같은 테이블을 쓰므로 한 번에 하나만 돈다.
+- 넣은 값은 이 컴퓨터의 `.env`에만 저장되고, 비밀번호와 키는 화면에 다시 보여주지 않는다. 직접 고쳐도 된다(항목 설명은 `.env.example`).
+- 이 화면은 `DASHBOARD_ALLOW_REMOTE_PIPELINE`과 상관없이 **서버를 켠 컴퓨터에서만** 열린다.
 
-```bash
-python -m uvicorn dashboard_api:app --host 127.0.0.1 --port 8000
-```
-
-브라우저에서 **http://127.0.0.1:8000**. 파이썬 파일을 고치면 서버를 다시 켜고, 화면을 고치면
-`cd dashboard_src && npm run build` 뒤 새로고침한다.
+대시보드를 쓸 때 알아둘 것:
 
 - 목록 위의 **자료 기준일**은 웹 수집, 기업 목록, 재무가 각각 언제 자료인지 보여준다.
 - 수집 실행·중지와 로그는 **서버를 켠 컴퓨터에서 127.0.0.1로 접속했을 때만** 열린다. 다른 컴퓨터나 공유 링크에도
@@ -100,9 +95,22 @@ python run_pipeline_from_db.py --skip-existing --limit 100  # 아직 수집하�
 - 홈페이지나 출처를 제대로 읽지 못한 기업은 전에 얻은 이메일·SNS를 지우지 않는다. 홈페이지 하나에는 최대 3분을 쓴다.
 - 연락처는 `payload/contact_quality.py` 규칙(가린 번호, 가짜 번호, 잘못된 이메일 제외)을 통과한 것만 저장한다.
 
-## 5. 원천 데이터 갱신
+## 5. 명령으로 하기
+
+연결 설정의 버튼이 하는 일을 터미널에서도 할 수 있다. 예약 실행에 쓸 때 편하다.
+`.venv`를 켠 뒤(macOS·Linux `source .venv/bin/activate`, Windows `.venv\Scripts\Activate.ps1`) 실행한다.
 
 ```bash
+python -m dashboard.prepare database     # DB 준비
+python -m dashboard.prepare companies    # 기업 목록과 영업 상태
+python -m dashboard.prepare finance      # 재무
+python -m uvicorn dashboard_api:app --port 8000
+```
+
+각 단계가 부르는 명령을 따로 실행할 수도 있다.
+
+```bash
+python restore_local_database.py --apply                                             # DB·계정·테이블 만들기
 python ax_db_updater/rebuild_database_streaming.py                                   # 기업 목록 전체 (약 128만 건)
 python ax_db_updater/rebuild_database_streaming.py --stages refresh --refresh-days 30 # 영업 상태만 다시 확인
 python ax_db_updater/download_financial_info_csv.py                                  # 재무 받기 (약 270만 행)
@@ -125,6 +133,8 @@ python -m unittest discover -s tests -t .
 cd dashboard_src && npm run build && npm run lint
 ```
 
+화면을 고치면서 볼 때는 서버를 켜 둔 채 `cd dashboard_src && npm run dev`를 쓴다.
+
 - 임시 PostgreSQL을 따로 띄웠다가 지운다. `ax_consult`에는 접속하지 않는다. `initdb`가 없으면 DB 시험만 건너뛴다.
 - 외부 사이트와 공공 API에는 접속하지 않는다. 직접 만든 HTML과 응답을 쓴다.
 - 수집 규칙을 일부러 바꿨다면 `UPDATE_GOLDEN=1 python -m unittest tests.test_crawl_golden`으로 기준을 다시 만들고 `git diff`로 달라진 점을 확인한다.
@@ -133,13 +143,15 @@ cd dashboard_src && npm run build && npm run lint
 ## 7. 폴더 구조
 
 ```
-dashboard_api.py             대시보드 서버 (조회, 수집 실행·중지)
+start.py                     설치부터 서버 켜기까지 (start.bat·start.command가 부르는 것)
+dashboard_api.py             대시보드 서버 (조회, 연결 설정, 실행·중지)
 run_pipeline_from_db.py      수집 전체 실행 (화면의 실행 버튼이 부르는 것)
 load_financial_postgres.py   재무 CSV → DB
 cleanup_contacts.py          연락처 점검·정리
 restore_local_database.py    DB·계정·테이블 만들기
 
-common/          설정과 DB 접속(config.py), 로그의 비밀값 가리기, 파일 바꿔 쓰기, 지역 이름표
+common/          설정과 DB 접속(config.py), 긴 작업의 상태·로그(run_state.py)와 중지(stopping.py),
+                 로그의 비밀값 가리기, 파일 바꿔 쓰기, 지역 이름표
 crawling/        연락처 수집
   runner.py        대상을 나눠 처리하고 50개씩 저장
   worker.py        기업 1개 처리 (아래 출처를 차례로 확인)
@@ -147,7 +159,8 @@ crawling/        연락처 수집
   contacts.py  merge.py    글에서 연락처 뽑기, 출처 합치기와 상태 판정
   http_gate.py  targets.py  progress.py    요청 간격, 대상 고르기, 진행 기록
 payload/         연락처 규칙(contact_quality.py), DB 저장, 파일 사본
-dashboard/       조회(queries.py), 지역·업종 분류(classify.py), 필터 캐시(facets.py), 수집 켜고 끄기
+dashboard/       조회(queries.py), 지역·업종 분류(classify.py), 필터 캐시(facets.py),
+                 연결 설정(settings.py), 자료 준비 단계(prepare.py), 실행·중지(pipeline_control.py)
 ax_db_updater/   기업 목록·영업 상태·재무 받기, 전처리 규칙(preprocess_sql.py)
 database/        테이블과 뷰
 dashboard_src/   화면 (React)
