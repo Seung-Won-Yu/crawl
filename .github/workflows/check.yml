@@ -48,6 +48,11 @@ jobs:
           "$env:PGBIN" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & "$env:PGBIN\initdb.exe" --version
       - run: python -m unittest discover -s tests -t .
+      - name: taskkill 확인 (고치는 커밋에서 뺀다)
+        if: always()
+        timeout-minutes: 6
+        continue-on-error: true
+        run: python tests/reuse_check.py
       - name: start.bat으로 설치부터 켜기까지
         env:
           PYXIS_NO_BROWSER: "1"
