@@ -230,8 +230,11 @@ def main() -> int:
     with (run_dir / "pipeline.log").open("a", encoding="utf-8") as handle:
 
         def log(message: str) -> None:
-            handle.write(f"[{datetime.now():%H:%M:%S}] {redact(message)}\n")
+            line = f"[{datetime.now():%H:%M:%S}] {redact(message)}"
+            handle.write(line + "\n")
             handle.flush()
+            if sys.stdout.isatty():  # 터미널에서 직접 실행했을 때. 대시보드는 출력을 이 파일로 받는다
+                print(line, flush=True)
 
         state = RunState(run_dir, args)
         try:
