@@ -17,10 +17,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from common import stopping
 from common.config import CRAWL_BACKUP_DIR, connect, env
+from common.run_state import EXIT_STOPPED
 from payload import backup, loader
 
-from . import stopping
 from .http_gate import BROWSER_USER_AGENT, RequestGate, SourceClient, SourceUnavailable
 from .progress import Progress
 from .targets import FILTERED_SOURCE, UNFILTERED_SOURCE, Targets
@@ -28,7 +29,6 @@ from .worker import CompanyResult, Crawler
 
 # 프록시 주소에는 비밀번호가 들어 있다. 명령행 인자는 다른 프로그램에도 보여서 환경변수로 받는다.
 PROXY_ENV = "CRAWL_LANE_PROXY"
-EXIT_STOPPED = 130
 # 출처를 이만큼 연달아 읽지 못하면 수집을 멈춘다. 계속 두드려도 얻는 것이 없고
 # 상대 사이트에 부담만 준다.
 MAX_UNAVAILABLE_IN_A_ROW = 10

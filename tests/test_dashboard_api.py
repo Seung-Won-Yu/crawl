@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 import time
 import unittest
@@ -16,6 +15,7 @@ import dashboard_api
 from dashboard import facets, queries
 from dashboard.pipeline_control import PipelineControl, PipelineError
 from tests.support import db, pg
+from tests.support.processes import left_behind
 
 COMPANIES = [
     # 번호, 회사명, 대표, 업종, 주소, 회사 형태, 직원 수, 상태, 수집일
@@ -305,7 +305,7 @@ class PipelineControlTest(unittest.TestCase):
         self.insert_targets(7)
         with mock.patch.dict(os.environ, CRAWL_PROXIES="http://127.0.0.1:1,http://127.0.0.1:2"):
             self.control.start(limit=5, skip_existing=True, dry_run=False)
-            with self.assertRaisesRegex(PipelineError, "이미 수집이 돌고"):
+            with self.assertRaisesRegex(PipelineError, "연락처 수집이 돌고"):
                 self.control.start(limit=5, skip_existing=True, dry_run=False)
             current = self.wait("done")
         progress = current["progress"]
@@ -315,7 +315,7 @@ class PipelineControlTest(unittest.TestCase):
 
     def test_stop_saves_finished_and_leaves_nothing_running(self) -> None:
         self.insert_targets(120)  # 50개를 저장하고 10초 쉬는 사이에 멈춘다
-        run_id = self.control.start(limit=None, skip_existing=True, dry_run=False)
+        self.control.start(limit=None, skip_existing=True, dry_run=False)
         deadline = time.monotonic() + 20
         while self.saved() < 50 and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -324,9 +324,8 @@ class PipelineControlTest(unittest.TestCase):
         self.assertFalse(current["running"])
         self.assertEqual(self.saved(), 50)
         self.assertEqual(current["progress"]["saved"], 50)
-        listed = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, check=True).stdout
-        self.assertNotIn(run_id, listed, "레인이 남아 있으면 안 된다")
-        with self.assertRaisesRegex(PipelineError, "돌고 있는 수집이 없습니다"):
+        self.assertEqual(left_behind(current["pid"]), [], "레인이 남아 있으면 안 된다")
+        with self.assertRaisesRegex(PipelineError, "돌고 있는 작업이 없습니다"):
             self.control.stop()
 
     def test_vanished_run_is_reported_as_failed(self) -> None:

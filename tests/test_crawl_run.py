@@ -219,7 +219,7 @@ class RunTest(unittest.TestCase):
 
         def stop_during_first(*args: Any) -> None:
             if not list(self.folder.glob("backup/**/*.json")):
-                os.kill(os.getpid(), signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
                 time.sleep(0.01)  # 신호를 받을 틈
             real(*args)
 
@@ -254,7 +254,7 @@ class ReplaceFileTest(unittest.TestCase):
 
     def replace(self, failures: int) -> tuple[bool, str]:
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.json"
-        path.write_text("이전")
+        path.write_text("이전", encoding="utf-8")
         real, left = Path.replace, [failures]
 
         def busy(source: Path, target: Path) -> Path:
@@ -264,7 +264,7 @@ class ReplaceFileTest(unittest.TestCase):
             return real(source, target)
 
         with mock.patch.object(Path, "replace", busy), mock.patch.object(files, "RETRY_SECONDS", 0):
-            return files.replace_text(path, "새 내용"), path.read_text()
+            return files.replace_text(path, "새 내용"), path.read_text(encoding="utf-8")
 
     def test_retries_then_skips(self) -> None:
         self.assertEqual(self.replace(3), (True, "새 내용"))

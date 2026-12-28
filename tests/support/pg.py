@@ -64,10 +64,11 @@ def start() -> int:
         check=True, capture_output=True, env=env,
     )
     port = _free_port()
+    no_socket = "" if os.name == "nt" else " -c unix_socket_directories=''"  # Windows는 원래 만들지 않는다
     subprocess.run(
         [
             str(binaries / "pg_ctl"), "-D", str(data), "-l", str(root / "log"), "-w",
-            "-o", f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off",
+            "-o", f"-p {port} -c listen_addresses=127.0.0.1 -c fsync=off{no_socket}",
             "start",
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,

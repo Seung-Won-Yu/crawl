@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -26,12 +25,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from common import stopping
 from common.config import PROJECT_ROOT, RUN_ROOT, SettingError, connect, env
-from common.files import replace_text
-from common.redact import proxy_label, redact
-from crawling import stopping
+from common.redact import proxy_label
+from common.run_state import EXIT_STOPPED, Log, RunState, record_run
 from crawling.progress import combine
-from crawling.runner import EXIT_STOPPED, PROXY_ENV
+from crawling.runner import PROXY_ENV
 from crawling.targets import Targets
 
 HEARTBEAT_SECONDS = 3
@@ -46,41 +45,6 @@ LANE_USER_AGENTS = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36 Edg/129.0.0.0",
 )
-
-
-def now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
-class RunState:
-    """state.json. 이 프로세스만 쓰고 대시보드는 읽기만 한다.
-
-    updated_at은 살아 있다는 신호이기도 하다. 수집 중에는 몇 초마다 갱신된다.
-    """
-
-    def __init__(self, run_dir: Path, args: argparse.Namespace) -> None:
-        self.path = run_dir / "state.json"
-        self.data: dict[str, Any] = {
-            "run_id": args.run_id,
-            "phase": "starting",
-            "dry_run": args.dry_run,
-            "limit": args.limit,
-            "skip_existing": args.skip_existing,
-            "pid": os.getpid(),
-            "company_count": None,
-            "progress": None,
-            "error": None,
-            "started_at": now(),
-            "finished_at": None,
-        }
-        self.update()
-
-    def update(self, **fields: Any) -> None:
-        self.data.update(fields, updated_at=now())
-        replace_text(self.path, json.dumps(self.data, ensure_ascii=False, indent=2))
-
-    def finish(self, phase: str, error: str | None = None) -> None:
-        self.update(phase=phase, error=error, finished_at=now())
 
 
 def lane_proxies() -> list[str]:
@@ -129,7 +93,7 @@ def run_lanes(
     commands: list[list[str]],
     proxies: list[str],
     stop_file: Path,
-    log: Callable[[str], None],
+    log: Log,
     on_tick: Callable[..., None],
 ) -> None:
     """레인을 동시에 돌리고 출력을 [laneN]을 붙여 한 로그로 모은다. 실패한 레인이 있으면 예외."""
@@ -206,7 +170,7 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def run(args: argparse.Namespace, state: RunState, run_dir: Path, log: Callable[[str], None]) -> None:
+def run(args: argparse.Namespace, state: RunState, run_dir: Path, log: Log) -> None:
     state.update(phase="selecting")
     targets = Targets(skip_existing=args.skip_existing and not args.max_crno, max_crno=args.max_crno)
     with closing(connect("crawler", application_name="pyxis_pipeline")) as connection:
@@ -238,33 +202,15 @@ def run(args: argparse.Namespace, state: RunState, run_dir: Path, log: Callable[
 def main() -> int:
     args = parse_args()
     run_dir = args.run_root / args.run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / stopping.STOP_FILE).unlink(missing_ok=True)
-    stopping.listen(run_dir / stopping.STOP_FILE)
-    with (run_dir / "pipeline.log").open("a", encoding="utf-8") as handle:
-
-        def log(message: str) -> None:
-            line = f"[{datetime.now():%H:%M:%S}] {redact(message)}"
-            handle.write(line + "\n")
-            handle.flush()
-            if sys.stdout.isatty():  # 터미널에서 직접 실행했을 때. 대시보드는 출력을 이 파일로 받는다
-                print(line, flush=True)
-
-        state = RunState(run_dir, args)
-        try:
-            run(args, state, run_dir, log)
-        except KeyboardInterrupt:
-            log("중지됨")
-            state.finish("stopped")
-            return EXIT_STOPPED
-        except Exception as exc:  # noqa: BLE001 — 실패 이유를 상태 파일에 남긴다
-            message = redact(f"{type(exc).__name__}: {exc}")
-            log(f"실패: {message}")
-            state.finish("failed", message)
-            return 1
-        log("끝났습니다")
-        state.finish("done")
-    return 0
+    fields = {
+        "kind": "crawl",
+        "dry_run": args.dry_run,
+        "limit": args.limit,
+        "skip_existing": args.skip_existing,
+        "company_count": None,
+        "progress": None,
+    }
+    return record_run(run_dir, fields, lambda state, log: run(args, state, run_dir, log))
 
 
 if __name__ == "__main__":

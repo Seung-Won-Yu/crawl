@@ -1,7 +1,10 @@
-"""대시보드에서 수집(run_pipeline_from_db.py)을 실행·중지하고 상태를 읽는다.
+"""대시보드에서 긴 작업을 실행·중지하고 상태를 읽는다.
+
+작업은 두 종류(kind)다. crawl은 연락처 수집(run_pipeline_from_db.py), prepare는 자료 준비
+(dashboard/prepare.py)다. 같은 테이블을 고치므로 둘을 합쳐 한 번에 하나만 돌린다.
 
 상태의 원본은 실행마다 만들어지는 <실행 폴더>/state.json이다. 터미널에서 직접 실행한
-수집도 같은 폴더에 남으므로 화면에 함께 보인다.
+작업도 같은 폴더에 남으므로 화면에 함께 보인다.
 """
 
 from __future__ import annotations
@@ -13,14 +16,16 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from common.config import PROJECT_ROOT, RUN_ROOT
+from common import stopping
+from common.config import PROJECT_ROOT, RUN_ROOT, database_label
 from common.files import replace_text
 from common.redact import redact
-from crawling import stopping
+from dashboard.prepare import STEPS
 
 FINISHED_PHASES = {"done", "failed", "stopped"}
 HISTORY_LIMIT = 10
@@ -29,6 +34,8 @@ START_WAIT_SECONDS = 15
 # 수집 중에는 state.json이 몇 초마다 갱신된다. 이보다 오래 멈춰 있으면 같은 번호를
 # 물려받은 다른 프로그램을 수집기로 잘못 본 것이다. (대상 조회와 중지에 걸리는 시간은 감안)
 STALE_SECONDS = 600
+# 멈춘 자료 준비를 이만큼 안에 다시 실행하면 끝난 부분을 건너뛴다. 더 지났으면 자료가 바뀌었을 수 있다
+RESUME_SECONDS = 24 * 60 * 60
 
 
 class PipelineError(RuntimeError):
@@ -92,15 +99,15 @@ class PipelineControl:
             )
             if not running and state.get("phase") not in FINISHED_PHASES:
                 state["phase"] = "failed"
-                state["error"] = state.get("error") or "수집 프로그램이 예고 없이 종료됐습니다"
+                state["error"] = state.get("error") or "프로그램이 예고 없이 종료됐습니다"
                 state["finished_at"] = state.get("finished_at") or state.get("updated_at")
             if state.get("error"):
                 state["error"] = redact(state["error"])
-            found.append({**state, "run_id": path.parent.name, "running": running})
+            found.append({"kind": "crawl", **state, "run_id": path.parent.name, "running": running})
         return sorted(found, key=lambda item: str(item.get("started_at")), reverse=True)
 
-    def status(self) -> dict[str, Any]:
-        runs = self.runs()
+    def status(self, kind: str = "crawl") -> dict[str, Any]:
+        runs = [run for run in self.runs() if run["kind"] == kind]
         current = next((run for run in runs if run["running"]), runs[0] if runs else None)
         return {
             "running": bool(current and current["running"]),
@@ -118,28 +125,60 @@ class PipelineControl:
             return ""
         return redact(text if size <= LOG_TAIL_BYTES else text.partition("\n")[2])
 
+    def steps(self) -> dict[str, dict[str, Any]]:
+        """자료 준비 단계마다 마지막 실행과, 이어서 하면 건너뛸 명령 수."""
+        latest: dict[str, dict[str, Any]] = {}
+        for run in self.runs():
+            if run["kind"] == "prepare":
+                latest.setdefault(run["step"], run)
+        prepared_at = str(latest.get("database", {}).get("started_at", ""))
+
+        def skip(name: str) -> int:
+            """받아 둔 것이 지금 DB에 그대로 있을 때만 건너뛴다. DB 준비는 금방 끝나므로 늘 처음부터 한다."""
+            last = latest.get(name)
+            resumable = (
+                name != "database"
+                and last is not None
+                and last["phase"] in {"failed", "stopped"}
+                and last.get("database") == database_label()
+                and str(last["started_at"]) > prepared_at
+                and _seconds_since(last.get("finished_at")) < RESUME_SECONDS
+            )
+            return int(last["completed"]) if last and resumable else 0
+
+        return {
+            name: {"label": step.label, "last": latest.get(name), "skip": skip(name)}
+            for name, step in STEPS.items()
+        }
+
     # ── 실행과 중지 ──
 
     def start(self, *, limit: int | None, skip_existing: bool, dry_run: bool) -> str:
+        options = ["--limit", str(limit)] if limit is not None else []
+        options += ["--skip-existing"] * skip_existing + ["--dry-run"] * dry_run
+        return self._launch(lambda: [str(PROJECT_ROOT / "run_pipeline_from_db.py"), *options])
+
+    def prepare(self, step: str, *, reset_passwords: bool = False) -> str:
+        def command() -> list[str]:
+            skip = self.steps()[step]["skip"]
+            options = ["--reset-passwords"] * reset_passwords
+            return ["-m", "dashboard.prepare", step, "--skip", str(0 if reset_passwords else skip), *options]
+
+        return self._launch(command)
+
+    def _launch(self, arguments: Callable[[], list[str]]) -> str:
         with self._lock:
             if running := next((run for run in self.runs() if run["running"]), None):
-                raise PipelineError(f"이미 수집이 돌고 있습니다 (실행 ID {running['run_id']})")
+                name = "연락처 수집" if running["kind"] == "crawl" else f"자료 준비({running['label']})"
+                raise PipelineError(f"지금 {name}이 돌고 있습니다. 끝나거나 멈춘 뒤에 실행하세요")
             run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
             run_dir = self.run_root / run_id
+            command = [sys.executable, *arguments(), "--run-id", run_id, "--run-root", str(self.run_root)]
             run_dir.mkdir(parents=True, exist_ok=True)
-            command = [
-                sys.executable, str(PROJECT_ROOT / "run_pipeline_from_db.py"),
-                "--run-id", run_id, "--run-root", str(self.run_root),
-            ]
-            if limit is not None:
-                command += ["--limit", str(limit)]
-            if skip_existing:
-                command.append("--skip-existing")
-            if dry_run:
-                command.append("--dry-run")
             detached: dict[str, Any] = {"start_new_session": True}
             if sys.platform == "win32":
-                flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                # 보이지 않는 창에서 돌린다. 창이 아예 없으면(DETACHED_PROCESS) 하위 프로그램마다 검은 창이 뜬다
+                flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
                 detached = {"creationflags": flags}
             with (run_dir / "pipeline.log").open("ab") as log:
                 self._process = subprocess.Popen(
@@ -150,16 +189,16 @@ class PipelineControl:
             while time.monotonic() < deadline and not (run_dir / "state.json").is_file():
                 if self._process.poll() is not None:
                     last_line = (self.log_tail(run_id).strip().splitlines() or ["이유를 알 수 없음"])[-1]
-                    raise PipelineError(f"수집을 시작하지 못했습니다: {last_line}")
+                    raise PipelineError(f"시작하지 못했습니다: {last_line}")
                 time.sleep(0.05)
             return run_id
 
-    def stop(self) -> str:
-        """중지를 요청한다. 처리가 끝난 기업을 저장하고 멈추며, 다시 누르면 바로 끊는다."""
+    def stop(self, kind: str = "crawl") -> str:
+        """중지를 요청한다. 처리가 끝난 만큼 저장하고 멈추며, 다시 누르면 바로 끊는다."""
         with self._lock:
-            run = next((run for run in self.runs() if run["running"]), None)
+            run = next((run for run in self.runs() if run["running"] and run["kind"] == kind), None)
             if run is None:
-                raise PipelineError("돌고 있는 수집이 없습니다")
+                raise PipelineError("돌고 있는 작업이 없습니다")
             pid = int(run["pid"])
             if run["phase"] != "stopping":
                 (self.run_root / run["run_id"] / stopping.STOP_FILE).touch()
@@ -167,7 +206,7 @@ class PipelineControl:
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
                 self._mark_stopped(run["run_id"])
             else:
-                # 화면에서 켠 수집은 레인까지 한 묶음이다. 터미널에서 켠 것은 그 프로그램만 끊는다
+                # 화면에서 켠 작업은 하위 프로그램까지 한 묶음이다. 터미널에서 켠 것은 그 프로그램만 끊는다
                 if os.getpgid(pid) == pid:
                     os.killpg(pid, signal.SIGKILL)
                 else:
