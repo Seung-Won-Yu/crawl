@@ -16,17 +16,14 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 from pathlib import Path
 
-import psycopg2
-from dotenv import load_dotenv
+from common import config
+from dashboard import facets
 
-
-PROJECT_ROOT = Path(__file__).resolve().parent
-DEFAULT_EXPORT_DIR = PROJECT_ROOT / "data" / "exports" / "financial_info"
+DEFAULT_EXPORT_DIR = config.DATA_DIR / "exports" / "financial_info"
 DEFAULT_RAW_CSV = DEFAULT_EXPORT_DIR / "금융위원회_기업_재무정보.csv"
-SCHEMA_SQL = PROJECT_ROOT / "database" / "financial_tables.sql"
+SCHEMA_SQL = config.PROJECT_ROOT / "database" / "financial_tables.sql"
 
 RAW_COLUMNS = (
     "statement_type", "bas_dt", "crno", "biz_year", "fncl_dcd", "fncl_dcd_nm",
@@ -133,27 +130,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def connect(*, admin: bool = False):
-    load_dotenv(PROJECT_ROOT / ".env")
-    password = os.getenv("POSTGRES_PASSWORD")
-    if not password:
-        raise RuntimeError("POSTGRES_PASSWORD is missing from .env")
-    return psycopg2.connect(
-        host=os.getenv("POSTGRES_HOST", "127.0.0.1"),
-        port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.getenv("POSTGRES_DB", "ax_consult"),
-        user=(
-            os.getenv("POSTGRES_ADMIN_USER", "postgres")
-            if admin
-            else os.getenv("POSTGRES_USER", "db_crawler")
-        ),
-        password=password,
-        connect_timeout=10,
-        sslmode=os.getenv("POSTGRES_SSLMODE", "disable"),
-        application_name="financial_csv_loader",
-    )
-
-
 def csv_count(path: Path) -> int:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return sum(1 for _ in handle) - 1
@@ -216,8 +192,9 @@ def main() -> int:
         print("dry run complete; add --apply to write to the database")
         return 0
 
-    with connect(admin=True) as connection:
-        with connection.cursor() as cursor:
+    connection = config.connect("admin", application_name="financial_csv_loader")
+    try:
+        with connection, connection.cursor() as cursor:
             cursor.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
             cursor.execute(
                 "GRANT SELECT ON public.financial_statements_raw, "
@@ -239,9 +216,13 @@ def main() -> int:
                     )
                 print(f"loaded: financial_statements_raw={raw_db_rows:,}")
             yearly_rows, latest_rows = rebuild_summary_tables(cursor)
+    finally:
+        connection.close()
 
     print(f"rebuilt: company_financial_summary_yearly={yearly_rows:,}")
     print(f"rebuilt: company_financial_summary_latest={latest_rows:,}")
+    changed = facets.refresh_columns(facets.REFRESH_FINANCIALS_SQL)
+    print(f"dashboard list updated: {changed:,}")
     return 0
 
 

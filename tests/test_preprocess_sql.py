@@ -31,15 +31,15 @@ class PreprocessSqlTest(unittest.TestCase):
         cls.addClassCleanup(cls.connection.close)
 
     def rebuild(self, rows: list[dict[str, str | None]]) -> dict[str, dict]:
-        rebuild = self.db.rebuild_module()
+        from ax_db_updater import preprocess_sql
         with self.connection.cursor() as cursor:
             cursor.execute("TRUNCATE raws, contacts, companies, company_status, profit_status, preprocessed")
             for row in rows:
                 columns = ", ".join(f'"{name}"' for name in row)
                 marks = ", ".join(["%s"] * len(row))
                 cursor.execute(f"INSERT INTO raws ({columns}) VALUES ({marks})", list(row.values()))
-            cursor.execute(rebuild.PREPROCESS_SQL)
-            cursor.execute(rebuild.PROFIT_SQL)
+            cursor.execute(preprocess_sql.PREPROCESS_SQL)
+            cursor.execute(preprocess_sql.PROFIT_SQL)
         self.connection.commit()
         return self.db.select(self.connection, "SELECT * FROM preprocessed", key="crno")
 
@@ -108,6 +108,7 @@ class PreprocessSqlTest(unittest.TestCase):
             "9999110000300": ("가온정밀", None, True),
             "9999210000301": ("가온문화원", None, False),
             "9999360000302": ("가온협동조합", None, False),
+            "9999360000303": ("가온영농조합법인", None, True),
             "9999440000304": ("(주)가온", None, True),
             "9999110000305": ("농업회사법인(주)가온", "기타", True),
             "9999990000306": ("재단법인 가온", None, False),

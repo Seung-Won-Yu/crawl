@@ -1,17 +1,18 @@
 """시험용 DB에 스키마를 만들고 조회하는 도우미. tests.support.pg가 띄운 클러스터에만 붙는다."""
 from __future__ import annotations
 
-import importlib
-import sys
-from pathlib import Path
+import io
+from contextlib import redirect_stdout
 from typing import Any
+from unittest import mock
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
+from common import config
+
 from . import pg
 
-ROOT = Path(__file__).resolve().parents[2]
 DATABASE = "pyxis_test"
 
 
@@ -26,31 +27,19 @@ def connect_admin():
 
 
 def reset() -> None:
-    """시험용 DB를 새로 만들고 저장소의 스키마를 적용한다."""
+    """시험용 DB를 지우고 restore_local_database.py로 새로 만든다 (pg.environment() 안에서만)."""
     connection = _connect("postgres", "postgres")
     connection.autocommit = True
     with connection.cursor() as cursor:
         cursor.execute(f"DROP DATABASE IF EXISTS {DATABASE} WITH (FORCE)")
-        cursor.execute(f"CREATE DATABASE {DATABASE}")
-        for role in ("db_crawler", "db_uploader"):
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if cursor.fetchone() is None:
-                cursor.execute(f"CREATE ROLE {role} LOGIN PASSWORD %s", (pg.PASSWORD,))
     connection.close()
 
-    connection = connect_admin()
-    with connection.cursor() as cursor:
-        for name in ("local_recovery_schema.sql", "financial_tables.sql", "crawl_targets.sql"):
-            cursor.execute((ROOT / "database" / name).read_text(encoding="utf-8"))
-    connection.commit()
-    connection.close()
+    import restore_local_database
 
-
-def rebuild_module():
-    path = str(ROOT / "ax_db_updater")
-    if path not in sys.path:
-        sys.path.insert(0, path)
-    return importlib.import_module("rebuild_database_streaming")
+    if config.database_name() != DATABASE or config.env("POSTGRES_PORT") != str(pg.start()):
+        raise RuntimeError("시험용 DB 환경이 아닙니다")
+    with mock.patch("sys.argv", ["restore", "--apply"]), redirect_stdout(io.StringIO()):
+        restore_local_database.main()
 
 
 def select(connection, query: str, *, key: str) -> dict[str, dict[str, Any]]:

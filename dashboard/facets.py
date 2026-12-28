@@ -1,162 +1,32 @@
 """public.company_facets 동기화.
 
 대시보드가 70만 건을 한 번에 내려받지 않도록, 목록 필터·집계에 필요한 파생값을
-미리 계산해 두는 테이블을 채운다. 지역/업종그룹 판정은 새로 만들지 않고
-dashboard.build_dashboard_data의 함수를 그대로 재사용한다 (판정 규칙의 유일한 정의처).
+미리 계산해 두는 테이블을 채운다. 판정 규칙은 dashboard/classify.py에 있다.
 
-  python dashboard_facets.py            # 변경분만 반영
-  python dashboard_facets.py --full     # 전체 재계산
+  python -m dashboard.facets            # 변경분만 반영
+  python -m dashboard.facets --full     # 전체 재계산 (판정 규칙이 바뀌었을 때)
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-import sys
 import time
 from typing import Any
 
 from psycopg2.extras import RealDictCursor, execute_values
 
-from dashboard.build_dashboard_data import industry_group, normalize_space, split_address
-
-# companies.ts의 subregionsByRegion과 같은 목록.
-# 정적 빌드(브라우저)와 API 모드(여기)가 같은 시군구 판정을 하도록 맞춰 둔다.
-SUBREGIONS_BY_REGION: dict[str, tuple[str, ...]] = {
-    "서울특별시": (
-        "강남구", "강동구", "강북구", "강서구", "관악구", "광진구", "구로구", "금천구", "노원구",
-        "도봉구", "동대문구", "동작구", "마포구", "서대문구", "서초구", "성동구", "성북구",
-        "송파구", "양천구", "영등포구", "용산구", "은평구", "종로구", "중구", "중랑구",
-    ),
-    "부산광역시": (
-        "중구", "서구", "동구", "영도구", "부산진구", "동래구", "남구", "북구", "해운대구",
-        "사하구", "금정구", "강서구", "연제구", "수영구", "사상구", "기장군",
-    ),
-    "대구광역시": ("중구", "동구", "서구", "남구", "북구", "수성구", "달서구", "달성군", "군위군"),
-    "인천광역시": (
-        "중구", "동구", "미추홀구", "연수구", "남동구", "부평구", "계양구", "서구", "강화군", "옹진군",
-    ),
-    "광주광역시": ("광산구", "남구", "동구", "북구", "서구"),
-    "대전광역시": ("동구", "중구", "서구", "유성구", "대덕구"),
-    "울산광역시": ("중구", "남구", "동구", "북구", "울주군"),
-    "세종특별자치시": (
-        "조치원읍", "연기면", "연동면", "부강면", "금남면", "장군면", "연서면", "전의면", "전동면",
-        "소정면", "한솔동", "새롬동", "나성동", "다정동", "도담동", "어진동", "해밀동", "아름동",
-        "종촌동", "고운동", "소담동", "반곡동", "보람동", "대평동",
-    ),
-    "경기도": (
-        "수원시", "성남시", "고양시", "용인시", "부천시", "안산시", "안양시", "남양주시", "화성시",
-        "평택시", "의정부시", "시흥시", "파주시", "김포시", "광명시", "광주시", "군포시", "이천시",
-        "오산시", "하남시", "양주시", "구리시", "안성시", "포천시", "의왕시", "여주시", "동두천시",
-        "과천시", "가평군", "양평군", "연천군",
-    ),
-    "강원특별자치도": (
-        "춘천시", "원주시", "강릉시", "동해시", "태백시", "속초시", "삼척시", "홍천군", "횡성군",
-        "영월군", "평창군", "정선군", "철원군", "화천군", "양구군", "인제군", "고성군", "양양군",
-    ),
-    "강원도": (
-        "춘천시", "원주시", "강릉시", "동해시", "태백시", "속초시", "삼척시", "홍천군", "횡성군",
-        "영월군", "평창군", "정선군", "철원군", "화천군", "양구군", "인제군", "고성군", "양양군",
-    ),
-    "충청북도": (
-        "청주시", "충주시", "제천시", "보은군", "옥천군", "영동군", "증평군", "진천군", "괴산군",
-        "음성군", "단양군",
-    ),
-    "충청남도": (
-        "천안시", "공주시", "보령시", "아산시", "서산시", "논산시", "계룡시", "당진시", "금산군",
-        "부여군", "서천군", "청양군", "홍성군", "예산군", "태안군",
-    ),
-    "전북특별자치도": (
-        "전주시", "군산시", "익산시", "정읍시", "남원시", "김제시", "완주군", "진안군", "무주군",
-        "장수군", "임실군", "순창군", "고창군", "부안군",
-    ),
-    "전라북도": (
-        "전주시", "군산시", "익산시", "정읍시", "남원시", "김제시", "완주군", "진안군", "무주군",
-        "장수군", "임실군", "순창군", "고창군", "부안군",
-    ),
-    "전남광주통합특별시": (),
-    "전라남도": (
-        "목포시", "여수시", "순천시", "나주시", "광양시", "담양군", "곡성군", "구례군", "고흥군",
-        "보성군", "화순군", "장흥군", "강진군", "해남군", "영암군", "무안군", "함평군", "영광군",
-        "장성군", "완도군", "진도군", "신안군",
-    ),
-    "경상북도": (
-        "포항시", "경주시", "김천시", "안동시", "구미시", "영주시", "영천시", "상주시", "문경시",
-        "경산시", "의성군", "청송군", "영양군", "영덕군", "청도군", "고령군", "성주군", "칠곡군",
-        "예천군", "봉화군", "울진군", "울릉군",
-    ),
-    "경상남도": (
-        "창원시", "진주시", "통영시", "사천시", "김해시", "밀양시", "거제시", "양산시", "의령군",
-        "함안군", "창녕군", "고성군", "남해군", "하동군", "산청군", "함양군", "거창군", "합천군",
-    ),
-    "제주특별자치도": ("제주시", "서귀포시"),
-    "제주도": ("제주시", "서귀포시"),
-}
-
-UNKNOWN = "미확인"
-EMPLOYEE_COUNT_RE = re.compile(r"\d[\d,]*")
-SPACE_RE = re.compile(r"\s+")
-
-# companies.ts의 employeeBands와 같은 구간
-EMPLOYEE_BANDS: tuple[tuple[str, int, float], ...] = (
-    ("1-9", 1, 9),
-    ("10-49", 10, 49),
-    ("50-99", 50, 99),
-    ("100-299", 100, 299),
-    ("300+", 300, float("inf")),
+from common import config
+from dashboard.classify import (
+    UNKNOWN,
+    district_of,
+    employee_band,
+    employee_count_of,
+    industry_group,
+    normalize_space,
+    scale_group,
+    split_address,
 )
-
-
-def scale_group(value: Any) -> str:
-    """companies.ts의 scaleGroup과 같은 판정."""
-    text = normalize_space(value)
-    if not text or text == "-" or text == UNKNOWN:
-        return ""
-    if "스타트업" in text:
-        return "스타트업"
-    if "대기업" in text:
-        return "대기업"
-    if "중견" in text:
-        return "중견기업"
-    if "중소" in text or "소기업" in text or "중기업" in text:
-        return "중소기업"
-    return ""
-
-
-def employee_count_of(value: Any) -> int | None:
-    """'22,404 명' 같은 원문에서 숫자만 뽑는다."""
-    match = EMPLOYEE_COUNT_RE.search(normalize_space(value))
-    if not match:
-        return None
-    try:
-        return int(match.group(0).replace(",", ""))
-    except ValueError:
-        return None
-
-
-def employee_band(count: int | None) -> str:
-    if count is None:
-        return "unknown"
-    for key, low, high in EMPLOYEE_BANDS:
-        if low <= count <= high:
-            return key
-    return "unknown"
-
-
-def district_of(region: str, sigungu: str, address: str) -> str:
-    """companies.ts의 districtValue와 같은 판정 —
-    split_address가 준 시군구가 알려진 목록에 있으면 그대로, 아니면 주소 본문에서 찾는다."""
-    known = SUBREGIONS_BY_REGION.get(region, ())
-    raw = normalize_space(sigungu)
-    if raw and raw in known:
-        return raw
-    text = SPACE_RE.sub(" ", normalize_space(address))
-    if not text:
-        return ""
-    for subregion in known:
-        if subregion in text:
-            return subregion
-    return ""
 
 
 def facet_row(
@@ -166,8 +36,7 @@ def facet_row(
     sales: Any = None,
 ) -> tuple:
     address = normalize_space(row.get("company_address"))
-    region, sigungu = split_address(address)
-    region = region or UNKNOWN
+    region = split_address(address)[0] or UNKNOWN
     industry = normalize_space(row.get("industry"))
     overview = normalize_space(row.get("business_description"))
     company_name = normalize_space(row.get("company_name"))
@@ -178,7 +47,7 @@ def facet_row(
         crno,
         company_name,
         region,
-        district_of(region, sigungu, address),
+        district_of(address),
         industry_group(industry, overview),
         scale_group(row.get("company_type")),
         employee_band(count),
@@ -311,18 +180,68 @@ def sync_facets(connection, *, full: bool = False, batch_size: int = 5000, log=p
         if len(rows) < batch_size:
             break
 
-    if full:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """DELETE FROM public.company_facets AS f
-                   WHERE NOT EXISTS (SELECT 1 FROM public.companies AS c WHERE c.crno = f.crno)"""
-            )
-            removed = cursor.rowcount
-        connection.commit()
-        if removed:
-            log(f"  companies에서 사라진 {removed:,}건 정리")
-
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """DELETE FROM public.company_facets AS f
+               WHERE NOT EXISTS (SELECT 1 FROM public.companies AS c WHERE c.crno = f.crno)"""
+        )
+        removed = cursor.rowcount
+    connection.commit()
+    if removed:
+        log(f"  companies에서 사라진 {removed:,}건 정리")
     return processed
+
+
+# companies.update_at이 그대로인 채 재무나 연락처만 바뀌면 위의 대조로는 알 수 없다.
+# 그 두 가지를 바꾸는 작업(load_financial_postgres.py, cleanup_contacts.py)이 끝에 부른다.
+
+REFRESH_FINANCIALS_SQL = """
+UPDATE public.company_facets AS f
+SET has_financials = (s.crno IS NOT NULL), sales = s.enp_sale_amt
+FROM public.company_facets AS t
+LEFT JOIN public.company_financial_summary_latest AS s ON s.crno = t.crno
+WHERE t.crno = f.crno
+  AND (f.has_financials IS DISTINCT FROM (s.crno IS NOT NULL)
+       OR f.sales IS DISTINCT FROM s.enp_sale_amt)
+"""
+
+REFRESH_CONTACTS_SQL = """
+UPDATE public.company_facets AS f
+SET has_phone = c.phone, has_fax = c.fax, has_email = c.email, has_sns = c.sns
+FROM (
+    SELECT t.crno,
+           COALESCE(bool_or(lower(k.contact_type) = 'phone_number'), FALSE) AS phone,
+           COALESCE(bool_or(lower(k.contact_type) = 'fax_number'), FALSE) AS fax,
+           COALESCE(bool_or(lower(k.contact_type) = 'email'), FALSE) AS email,
+           COALESCE(bool_or(lower(k.contact_type) = 'sns'), FALSE) AS sns
+    FROM public.company_facets AS t
+    LEFT JOIN public.contacts AS k ON k.crno = t.crno
+    GROUP BY t.crno
+) AS c
+WHERE c.crno = f.crno
+  AND (f.has_phone, f.has_fax, f.has_email, f.has_sns)
+      IS DISTINCT FROM (c.phone, c.fax, c.email, c.sns)
+"""
+
+
+def refresh_columns(query: str) -> int:
+    """재무 또는 연락처에서 온 열만 다시 맞춘다. 테이블이 아직 없으면 건너뛴다."""
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('public.company_facets')")
+            if cursor.fetchone()[0] is None:
+                return 0
+            cursor.execute(query)
+            changed = cursor.rowcount
+        connection.commit()
+        return changed
+    finally:
+        connection.close()
+
+
+def connect():
+    return config.connect("crawler", application_name="ax_dashboard_facets")
 
 
 def main() -> int:
@@ -331,9 +250,7 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=5000)
     args = parser.parse_args()
 
-    import run_pipeline_from_db as pipeline_db
-
-    connection = pipeline_db.connect()
+    connection = connect()
     try:
         started = time.monotonic()
         count = sync_facets(connection, full=args.full, batch_size=args.batch_size)
