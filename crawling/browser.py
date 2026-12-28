@@ -2,23 +2,32 @@
 
 설치된 Chrome·Edge·Chromium을 쓴다. 없으면 브라우저 없이 받은 HTML만으로 진행한다.
 다른 위치에 있으면 .env의 CRAWL_BROWSER_PATH로 알려준다.
+
+화면 하나마다 별도 프로그램(python -m crawling.browser 주소)으로 띄운다. 스크립트가 끝나지 않는
+홈페이지는 브라우저 안에서 멈출 방법이 없어, 시간이 지나면 프로그램째 끊는다.
 """
 
 from __future__ import annotations
 
 import html as html_lib
+import json
+import os
 import re
 import shutil
+import subprocess
+import sys
+import threading
 from functools import lru_cache
 from pathlib import Path
 
-from common.config import env
+from common.config import PROJECT_ROOT, env
 
 from .http_gate import BROWSER_USER_AGENT
 
 PAGE_TIMEOUT_MS = 15_000
 NETWORK_IDLE_TIMEOUT_MS = 3_000
 SETTLE_MS = 750
+TOTAL_SECONDS = 40
 INSTALLED_PATHS = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -43,9 +52,26 @@ def browser_path() -> str:
 
 def render(url: str) -> tuple[str, str] | None:
     """(그려진 HTML, 최종 주소). 브라우저가 없거나 화면을 열지 못하면 None."""
-    executable = browser_path()
-    if not executable:
+    if not browser_path():
         return None
+    try:
+        finished = subprocess.run(
+            [sys.executable, "-m", "crawling.browser", url],
+            cwd=PROJECT_ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=TOTAL_SECONDS,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        result = json.loads(finished.stdout or b"null")
+    except (subprocess.TimeoutExpired, ValueError):
+        return None
+    return (result[0], result[1]) if result else None
+
+
+def _render_here(url: str) -> tuple[str, str] | None:
+    executable = browser_path()
     try:
         from playwright.sync_api import Error, sync_playwright
     except ImportError:
@@ -84,3 +110,11 @@ def render(url: str) -> tuple[str, str] | None:
                 browser.close()
     except Error:
         return None
+
+
+if __name__ == "__main__":
+    # 부른 쪽이 먼저 끊겨도 브라우저와 함께 스스로 끝난다
+    limit = threading.Timer(TOTAL_SECONDS + 5, os._exit, args=(1,))
+    limit.daemon = True
+    limit.start()
+    sys.stdout.buffer.write(json.dumps(_render_here(sys.argv[1])).encode())

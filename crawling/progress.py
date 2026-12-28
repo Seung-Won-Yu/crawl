@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from common.files import replace_text
+
 RECENT_LIMIT = 20
 COUNT_KEYS = ("total", "done", "saved", "contacts", "retry", "error")
 
@@ -46,10 +48,7 @@ class Progress:
         data["statuses"] = dict(self.statuses)
         data["reasons"] = dict(self.reasons.most_common())
         data["recent"] = list(self.recent)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        temporary.replace(self.path)
+        replace_text(self.path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 def combine(files: list[Path]) -> dict[str, Any] | None:

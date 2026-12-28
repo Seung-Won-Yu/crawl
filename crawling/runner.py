@@ -9,18 +9,18 @@ python -m crawling.runner --no-status-filter   # 폐업·휴업까지 preprocess
 from __future__ import annotations
 
 import argparse
-import signal
 import sys
 import time
-from collections.abc import Iterator
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import closing, contextmanager
+from collections.abc import Iterable, Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from common.config import CRAWL_BACKUP_DIR, connect, env
 from payload import backup, loader
 
+from . import stopping
 from .http_gate import BROWSER_USER_AGENT, RequestGate, SourceClient, SourceUnavailable
 from .progress import Progress
 from .targets import FILTERED_SOURCE, UNFILTERED_SOURCE, Targets
@@ -32,6 +32,8 @@ EXIT_STOPPED = 130
 # 출처를 이만큼 연달아 읽지 못하면 수집을 멈춘다. 계속 두드려도 얻는 것이 없고
 # 상대 사이트에 부담만 준다.
 MAX_UNAVAILABLE_IN_A_ROW = 10
+# 응답은 오는데 기업 정보 구역이 없는 화면만 이어질 때. 자료가 원래 없는 기업도 있어 넉넉히 잡는다.
+MAX_UNREADABLE_IN_A_ROW = 30
 CONNECTION_FAILURE_COOLDOWN = 30.0
 
 
@@ -69,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--user-agent", default=BROWSER_USER_AGENT)
     parser.add_argument("--payload-dir", type=Path, default=CRAWL_BACKUP_DIR, help="결과 사본 폴더")
     parser.add_argument("--progress-file", type=Path, help="진행 상황을 적을 파일")
+    parser.add_argument("--stop-file", type=Path, help="이 파일이 생기면 저장하고 멈춘다")
     return parser
 
 
@@ -116,36 +119,36 @@ def save(results: list[CompanyResult], folder: Path) -> tuple[int, int]:
     if not results:
         return 0, 0
     with open_db() as connection:
-        # 재수집 때 홈페이지가 잠깐 꺼져 있었다면 전에 얻은 연락처를 지우지 않는다
-        unreachable = [result.company["crno"] for result in results if result.homepage_unreachable]
-        kept = loader.successful_crnos(connection, unreachable)
+        # 재수집 때 홈페이지나 출처를 제대로 읽지 못했다면 전에 얻은 연락처를 지우지 않는다
+        partial = [result.company["crno"] for result in results if result.keep_existing]
+        kept = loader.successful_crnos(connection, partial)
         results = [result for result in results if result.company["crno"] not in kept]
         companies = [result.company for result in results]
         contacts = [row for result in results for row in result.contacts]
         loader.validate_payloads(companies, contacts)
         loader.load_rows(connection, companies, contacts)
     if kept:
-        print(f"홈페이지에 접속할 수 없어 기존 값을 유지: {len(kept)}개", flush=True)
+        print(f"홈페이지나 출처를 제대로 읽지 못해 기존 값을 유지: {len(kept)}개", flush=True)
     for result in results:
         backup.write_company(folder, result.company, result.contacts)
     return len(companies), len(contacts)
 
 
-@contextmanager
-def stop_later() -> Iterator[None]:
-    """이 안에서 온 중지 요청은 끝난 뒤에 처리한다. 저장이 반만 되는 것을 막는다."""
-    requests: list[int] = []
-    previous = {
-        name: signal.signal(name, lambda number, _: requests.append(number))
-        for name in (signal.SIGINT, signal.SIGTERM)
-    }
-    try:
-        yield
-    finally:
-        for name, handler in previous.items():
-            signal.signal(name, handler)
-        if requests:
-            raise KeyboardInterrupt
+def store(results: list[CompanyResult], progress: Progress, folder: Path) -> None:
+    with stopping.postponed():
+        companies, contacts = save(results, folder)
+        progress.saved += companies
+        progress.contacts += contacts
+        progress.write()
+        print(f"저장: 기업 {companies}개, 연락처 {contacts}개", flush=True)
+
+
+def in_finished_order(futures: Iterable[Future[CompanyResult]]) -> Iterator[Future[CompanyResult]]:
+    """끝난 순서대로. 1초마다 깨어나므로 Windows에서도 중지 요청에 바로 반응한다."""
+    pending = set(futures)
+    while pending:
+        done, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+        yield from done
 
 
 def crawl_group(
@@ -154,13 +157,19 @@ def crawl_group(
     rows: list[dict[str, str]],
     progress: Progress,
     folder: Path,
+    suspects: list[CompanyResult],
 ) -> None:
+    """suspects: 예상과 다른 화면을 받아 아직 저장하지 않은 결과.
+
+    다음 기업이 제대로 읽히면 그 기업만의 문제이므로 저장한다. 계속 이어지면 차단된 것으로
+    보고 버린다. '정보 없음'으로 저장하면 신규만 수집할 때 다시 시도하지 않기 때문이다.
+    """
     futures: dict[Future[CompanyResult], dict[str, str]] = {
         executor.submit(crawler.process, row): row for row in rows
     }
     finished: list[CompanyResult] = []
     try:
-        for future in as_completed(futures):
+        for future in in_finished_order(futures):
             name = futures[future]["company_name"]
             try:
                 result = future.result()
@@ -173,20 +182,23 @@ def crawl_group(
             else:
                 status, reason = result.company["status"], result.reason
                 progress.unavailable_in_a_row = 0
-                finished.append(result)
+                suspects.append(result)
+                if not result.unreadable:
+                    finished += suspects
+                    suspects.clear()
             progress.record(name, status, reason)
             progress.write()
             print(f"[{progress.done}/{progress.total}] {status}: {name} {reason}".rstrip(), flush=True)
             if progress.unavailable_in_a_row >= MAX_UNAVAILABLE_IN_A_ROW:
-                raise SourceDown(reason)
+                raise SourceDown(f"{MAX_UNAVAILABLE_IN_A_ROW}개 기업을 연달아 읽지 못했습니다: {reason}")
+            if len(suspects) >= MAX_UNREADABLE_IN_A_ROW:
+                raise SourceDown(
+                    f"사람인이나 비즈노에서 {MAX_UNREADABLE_IN_A_ROW}개 기업 연달아 예상과 다른 화면을 "
+                    "받았습니다. 차단됐거나 사이트 화면이 바뀌었을 수 있습니다"
+                )
     finally:
         # 도중에 멈춰도 이미 끝난 기업은 저장하고 나간다
-        with stop_later():
-            companies, contacts = save(finished, folder)
-            progress.saved += companies
-            progress.contacts += contacts
-            progress.write()
-            print(f"저장: 기업 {companies}개, 연락처 {contacts}개", flush=True)
+        store(finished, progress, folder)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -207,6 +219,7 @@ def run(args: argparse.Namespace) -> int:
     crawler = make_crawler(args)
     executor = ThreadPoolExecutor(args.workers, thread_name_prefix="company")
     after = ""
+    suspects: list[CompanyResult] = []
     try:
         while progress.done < progress.total:
             size = min(args.group_size, progress.total - progress.done)
@@ -215,18 +228,16 @@ def run(args: argparse.Namespace) -> int:
             if not rows:
                 break
             after = rows[-1]["crno"]
-            crawl_group(executor, crawler, rows, progress, args.payload_dir)
+            crawl_group(executor, crawler, rows, progress, args.payload_dir, suspects)
             if progress.done < progress.total:
                 time.sleep(args.group_pause)
+        if suspects:
+            store(suspects, progress, args.payload_dir)
     except KeyboardInterrupt:
         print("중지 요청을 받아 멈춥니다. 끝난 기업까지 저장했습니다.", flush=True)
         return EXIT_STOPPED
     except SourceDown as exc:
-        print(
-            f"{MAX_UNAVAILABLE_IN_A_ROW}개 기업을 연달아 읽지 못해 멈춥니다: {exc}. "
-            "시간을 두고 다시 실행하세요. 읽지 못한 기업은 저장하지 않았습니다.",
-            flush=True,
-        )
+        print(f"멈춥니다. {exc}. 읽지 못한 기업은 저장하지 않았으니 시간을 두고 다시 실행하세요.", flush=True)
         return 1
     finally:
         crawler.close()
@@ -241,9 +252,9 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    # 대시보드의 중지 버튼(SIGTERM)도 Ctrl+C와 똑같이 처리한다
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
-    return run(parse_args())
+    args = parse_args()
+    stopping.listen(args.stop_file)
+    return run(args)
 
 
 if __name__ == "__main__":

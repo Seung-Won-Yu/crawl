@@ -10,12 +10,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from common.files import replace_text
+
 
 def _write(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    if not replace_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n"):
+        print(f"사본을 쓰지 못함 (DB에는 저장됨): {path.name}", flush=True)
 
 
 def write_company(folder: Path, company: dict[str, Any], contacts: list[dict[str, Any]]) -> None:
@@ -30,15 +30,16 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 
 def read_all(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(기업 행, 연락처 행) 전체."""
-    company_files = sorted((folder / "companies").glob("*.json"))
-    if not company_files:
-        if not (folder / "companies.jsonl").is_file():
-            raise FileNotFoundError(f"수집 결과 사본이 없습니다: {folder}")
-        return _read_jsonl(folder / "companies.jsonl"), _read_jsonl(folder / "contacts.jsonl")
+    """(기업 행, 연락처 행) 전체. 같은 기업이 양쪽에 있으면 기업별 파일이 최신이다."""
+    company_files = {path.stem: path for path in sorted((folder / "companies").glob("*.json"))}
     companies: list[dict[str, Any]] = []
     contacts: list[dict[str, Any]] = []
-    for path in company_files:
+    if (folder / "companies.jsonl").is_file():
+        for name, rows in (("companies.jsonl", companies), ("contacts.jsonl", contacts)):
+            rows += [row for row in _read_jsonl(folder / name) if row["crno"] not in company_files]
+    elif not company_files:
+        raise FileNotFoundError(f"수집 결과 사본이 없습니다: {folder}")
+    for path in company_files.values():
         companies.append(json.loads(path.read_text(encoding="utf-8")))
         contacts += json.loads((folder / "contacts" / path.name).read_text(encoding="utf-8"))
     return companies, contacts

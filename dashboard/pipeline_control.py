@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from common.config import PROJECT_ROOT, RUN_ROOT
+from common.files import replace_text
 from common.redact import redact
+from crawling import stopping
 
 FINISHED_PHASES = {"done", "failed", "stopped"}
 HISTORY_LIMIT = 10
@@ -159,12 +161,11 @@ class PipelineControl:
             if run is None:
                 raise PipelineError("돌고 있는 수집이 없습니다")
             pid = int(run["pid"])
-            if sys.platform == "win32":
-                # Windows에는 정리할 시간을 주는 신호가 없어 레인까지 한 번에 끝낸다
+            if run["phase"] != "stopping":
+                (self.run_root / run["run_id"] / stopping.STOP_FILE).touch()
+            elif sys.platform == "win32":
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
                 self._mark_stopped(run["run_id"])
-            elif run["phase"] != "stopping":
-                os.kill(pid, signal.SIGTERM)
             else:
                 # 화면에서 켠 수집은 레인까지 한 묶음이다. 터미널에서 켠 것은 그 프로그램만 끊는다
                 if os.getpgid(pid) == pid:
@@ -178,4 +179,4 @@ class PipelineControl:
         path = self.run_root / run_id / "state.json"
         state = json.loads(path.read_text(encoding="utf-8"))
         state.update(phase="stopped", finished_at=datetime.now().isoformat(timespec="seconds"))
-        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        replace_text(path, json.dumps(state, ensure_ascii=False, indent=2))

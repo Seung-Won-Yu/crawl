@@ -20,7 +20,8 @@ class CompanyResult:
     company: dict[str, Any]
     contacts: list[dict[str, str]]
     reason: str = ""
-    homepage_unreachable: bool = False
+    keep_existing: bool = False  # 일부를 읽지 못한 결과라 이미 저장된 값이 있으면 덮지 않는다
+    unreadable: bool = False  # 출처 화면이 예상과 달랐다. 계속되면 차단됐거나 화면이 바뀐 것이다
 
 
 @dataclass
@@ -71,8 +72,13 @@ class Crawler:
                 break
         contacts = merge.build_contact_rows(row, sources)
         company = merge.build_company_row(row, sources, contacts)
+        troubles = {sources.saramin.trouble, sources.bizno.trouble} - {""}
         return CompanyResult(
-            company, contacts, _reason(company, sources), sources.homepage.unreachable
+            company,
+            contacts,
+            _reason(company, sources),
+            keep_existing=sources.homepage.unreachable or bool(troubles),
+            unreadable="unreadable" in troubles,
         )
 
 
@@ -82,6 +88,8 @@ def _reason(company: Mapping[str, Any], sources: merge.Sources) -> str:
         return ""
     if sources.homepage.homepage:
         return sources.homepage.problem or "홈페이지에 이메일·SNS가 없음"
+    if sources.saramin.trouble == "unreadable":
+        return "사람인 기업 화면을 읽을 수 없음"
     if not sources.saramin.fields and not sources.bizno.fields:
         return "사람인·비즈노에서 같은 회사를 찾지 못함"
     return "사람인·비즈노에 홈페이지 주소가 없음"

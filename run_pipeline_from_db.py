@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -25,9 +24,12 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from common.config import PROJECT_ROOT, RUN_ROOT, connect, env
+from common.config import PROJECT_ROOT, RUN_ROOT, SettingError, connect, env
+from common.files import replace_text
 from common.redact import proxy_label, redact
+from crawling import stopping
 from crawling.progress import combine
 from crawling.runner import EXIT_STOPPED, PROXY_ENV
 from crawling.targets import Targets
@@ -75,9 +77,7 @@ class RunState:
 
     def update(self, **fields: Any) -> None:
         self.data.update(fields, updated_at=now())
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.path)
+        replace_text(self.path, json.dumps(self.data, ensure_ascii=False, indent=2))
 
     def finish(self, phase: str, error: str | None = None) -> None:
         self.update(phase=phase, error=error, finished_at=now())
@@ -86,6 +86,17 @@ class RunState:
 def lane_proxies() -> list[str]:
     """레인마다 쓸 프록시 주소. 빈 문자열은 직접 연결."""
     entries = [item.strip() for item in env("CRAWL_PROXIES").split(",") if item.strip()]
+    for number, entry in enumerate(entries, start=1):
+        try:
+            address = urlsplit(entry if "://" in entry else f"http://{entry}")
+            valid = bool(address.hostname) and (address.port or 1) > 0
+        except ValueError:
+            valid = False
+        if not valid:  # 비밀번호가 들어 있을 수 있어 값은 보여주지 않는다
+            raise SettingError(
+                f"CRAWL_PROXIES의 {number}번째 항목을 읽을 수 없습니다. "
+                "direct 또는 http://아이디:비밀번호@주소:포트 형식으로 쓰세요 (비밀번호의 특수문자는 %40처럼)"
+            )
     return ["" if entry.casefold() in {"direct", "local", "none"} else entry for entry in entries] or [""]
 
 
@@ -98,6 +109,7 @@ def lane_commands(args: argparse.Namespace, proxies: list[str], run_dir: Path) -
             "--shard-index", str(index),
             "--user-agent", LANE_USER_AGENTS[index % len(LANE_USER_AGENTS)],
             "--progress-file", str(run_dir / f"progress-{index}.json"),
+            "--stop-file", str(run_dir / stopping.STOP_FILE),
         ]
         if args.limit is not None:
             # 레인마다 나눠 전체 합이 --limit이 되게 한다
@@ -116,6 +128,7 @@ def lane_commands(args: argparse.Namespace, proxies: list[str], run_dir: Path) -
 def run_lanes(
     commands: list[list[str]],
     proxies: list[str],
+    stop_file: Path,
     log: Callable[[str], None],
     on_tick: Callable[..., None],
 ) -> None:
@@ -154,15 +167,15 @@ def run_lanes(
         raise
     finally:
         # 중지 요청이나 예외로 빠져나갈 때 레인이 끝난 기업을 저장할 시간을 준다
-        for process in processes:
-            if process.poll() is None:
-                process.terminate()
+        if any(process.poll() is None for process in processes):
+            stopping.request(stop_file)
         deadline = time.monotonic() + STOP_WAIT_SECONDS
-        for process in processes:
+        for index, process in enumerate(processes):
             try:
                 process.wait(timeout=max(0.1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 process.kill()
+                log(f"[lane{index}] {STOP_WAIT_SECONDS}초 안에 멈추지 않아 끊었습니다. 마지막 묶음은 저장되지 않았을 수 있습니다")
         for reader in readers:
             reader.join(timeout=5)
         on_tick()
@@ -219,14 +232,15 @@ def run(args: argparse.Namespace, state: RunState, run_dir: Path, log: Callable[
     def on_tick(**fields: Any) -> None:
         state.update(progress=combine(files), **fields)
 
-    run_lanes(commands, proxies, log, on_tick)
+    run_lanes(commands, proxies, run_dir / stopping.STOP_FILE, log, on_tick)
 
 
 def main() -> int:
     args = parse_args()
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
     run_dir = args.run_root / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / stopping.STOP_FILE).unlink(missing_ok=True)
+    stopping.listen(run_dir / stopping.STOP_FILE)
     with (run_dir / "pipeline.log").open("a", encoding="utf-8") as handle:
 
         def log(message: str) -> None:
@@ -240,7 +254,7 @@ def main() -> int:
         try:
             run(args, state, run_dir, log)
         except KeyboardInterrupt:
-            log("중지됨. 끝난 기업까지 저장했습니다")
+            log("중지됨")
             state.finish("stopped")
             return EXIT_STOPPED
         except Exception as exc:  # noqa: BLE001 — 실패 이유를 상태 파일에 남긴다

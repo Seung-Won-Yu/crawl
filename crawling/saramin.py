@@ -7,7 +7,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Literal
 
 from bs4 import BeautifulSoup
 from bs4.element import Tag
@@ -49,6 +49,8 @@ class SourceInfo:
 
     fields: dict[str, Any] = field(default_factory=dict)
     homepage: str = ""
+    # 정상 응답인데 있어야 할 구역이 없었다. 차단 안내나 바뀐 화면일 수 있어 '정보 없음'으로 믿지 않는다.
+    trouble: Literal["", "no_listing", "unreadable"] = ""
 
 
 @dataclass
@@ -78,10 +80,10 @@ def _text(tag: Tag | None) -> str:
 
 # 회사명이 절반 이상 겹치면 같은 이름으로 본다 ('한빛정밀' ↔ '한빛정밀공업')
 NAME_THRESHOLD = 0.5
-
-
 # 대표자가 서로 다르면 '(주)' 같은 표기를 뺀 이름이 똑같을 때만 같은 회사로 본다 (대표자가 바뀐 경우)
 SAME_NAME = 1.0
+
+
 def _name_key(value: str) -> str:
     return re.sub(r"[^0-9A-Za-z가-힣]+", "", COMPANY_SUFFIX_RE.sub("", _space(value).lower()))
 
@@ -132,19 +134,21 @@ def choose_candidate(
     """회사명·대표자·주소 가운데 둘 이상이 맞는 후보만 고른다.
 
     대표자 이름 하나만 같은 다른 회사(동명이인)를 받아들이면 남의 연락처가 저장된다.
+    대표자가 서로 다르면 이름이 비슷한 것으로는 부족하다. 같은 동네의 '한빛정밀'과
+    '한빛산업'은 이름도 주소도 절반 넘게 겹친다.
     """
 
     def evidence(item: Candidate) -> tuple[int, float, float]:
         by_name = name_score(name, item.name)
         by_address = address_similarity(address, item.address)
-        matches = (
-            by_name >= (SAME_NAME if different_person else NAME_THRESHOLD),
-            same_person,
-            by_address >= address_threshold,
         same_person = same_representative(representative, item.representative)
         different_person = not same_person and all(
             map(_representative_names, (representative, item.representative))
         )
+        matches = (
+            by_name >= (SAME_NAME if different_person else NAME_THRESHOLD),
+            same_person,
+            by_address >= address_threshold,
         )
         return sum(matches), by_name, by_address
 
@@ -231,6 +235,7 @@ def parse_detail(html: str, page_url: str) -> SourceInfo:
     info = SourceInfo()
     section = BeautifulSoup(html, "lxml").select_one("section.workplace_section")
     if section is None:
+        info.trouble = "unreadable"
         return info
     content = section.select_one("div.section_content") or section
     info.fields.update(_summary_fields(content.select_one("ul.company_summary")))
@@ -274,8 +279,9 @@ def find_company(
     candidates = parse_search(response.text, response.url)
     if candidates is None:
         client.raise_if_block_page(response)
+        return SourceInfo(trouble="no_listing")
     selected = choose_candidate(
-        candidates or [],
+        candidates,
         name=name,
         address=address,
         representative=representative,
@@ -285,7 +291,9 @@ def find_company(
         return None
     response = client.get(selected.detail_url)
     if response.status_code >= 400:
-        return SourceInfo(fields=dict(selected.fields))
+        return SourceInfo(fields=dict(selected.fields), trouble="unreadable")
     info = parse_detail(response.text, response.url)
+    if info.trouble:
+        client.raise_if_block_page(response)
     info.fields = {**selected.fields, **info.fields}
     return info

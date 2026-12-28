@@ -25,7 +25,12 @@ REQUEST_HEADERS = {
     "Connection": "close",
 }
 BLOCKED_STATUS_CODES = {403, 429, 503}
-BLOCK_PAGE_MARKERS = ("captcha", "access denied", "unusual traffic")
+# 정상 응답(200)으로 온 차단·점검 안내에 나오는 말
+BLOCK_PAGE_MARKERS = (
+    "captcha", "access denied", "unusual traffic", "too many requests", "just a moment",
+    "잠시 후 다시", "잠시후 다시", "비정상적인 접근", "비정상적인 접속", "접근이 차단", "접속이 차단",
+    "접근이 제한", "접속이 제한", "로봇이 아닙니다", "자동입력 방지", "자동 입력 방지", "서비스 점검", "시스템 점검",
+)
 
 
 class SourceUnavailable(RuntimeError):

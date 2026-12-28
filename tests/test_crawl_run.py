@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -13,11 +14,14 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from crawling import progress, runner
+import requests
+
+from common import files
+from crawling import homepage, progress, runner
 from payload import backup
 from tests.support import db, pg
 from tests.support.crawl import fake_crawler
-from tests.support.fake_web import Page
+from tests.support.fake_web import FakeWeb, Page
 from tests.support.samples import Scenario, scenarios
 
 PREPROCESSED_COLUMNS = {
@@ -110,6 +114,18 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT * FROM companies ORDER BY crno"), before)
         self.assertEqual(self.rows(contacts), contacts_before)
 
+    def test_backup_merges_old_and_new_files(self) -> None:
+        folder = self.folder / "mixed"
+        (folder / "companies").mkdir(parents=True)
+        (folder / "contacts").mkdir()
+        old = [{"crno": "1", "status": "old"}, {"crno": "2", "status": "old"}]
+        (folder / "companies.jsonl").write_text("\n".join(map(json.dumps, old)))
+        (folder / "contacts.jsonl").write_text("\n".join(json.dumps({"crno": row["crno"], "from": "old"}) for row in old))
+        backup.write_company(folder, {"crno": "2", "status": "new"}, [{"crno": "2", "from": "new"}])
+        companies, contacts = backup.read_all(folder)
+        self.assertEqual([(row["crno"], row["status"]) for row in companies], [("1", "old"), ("2", "new")])
+        self.assertEqual([(row["crno"], row["from"]) for row in contacts], [("1", "old"), ("2", "new")])
+
     def test_one_broken_company_does_not_stop_the_run(self) -> None:
         real = runner.Crawler.process
 
@@ -142,6 +158,34 @@ class RunTest(unittest.TestCase):
         self.assertEqual(
             self.rows("SELECT crno, contact_type, contact_value FROM contacts ORDER BY 1, 2, 3"), contacts
         )
+
+    def with_bizno(self, body: str) -> dict[str, Any]:
+        return {
+            url: Page(body) if "bizno.net" in url else page
+            for item in self.items for url, page in item.pages.items()
+        }
+
+    def test_block_notice_with_normal_status_is_not_saved(self) -> None:
+        code, state = self.crawl(pages=self.with_bizno("<p>비정상적인 접근이 감지되어 잠시 후 다시 이용해 주세요</p>"))
+        self.assertEqual(code, 1)
+        self.assertEqual(state["retry"], 10)
+        self.assertTrue(all("비즈노" in reason for reason in state["reasons"]), state["reasons"])
+
+    def test_unfamiliar_page_is_saved_only_when_others_work(self) -> None:
+        first = next(url for url in self.items[0].pages if "bizno.net" in url)
+        pages = {url: page for item in self.items for url, page in item.pages.items()} | {first: Page("<p>안내</p>")}
+        code, state = self.crawl(pages=pages)
+        self.assertEqual((code, state["saved"]), (0, len(self.items)), "한 곳만 이상하면 저장한다")
+
+        before = self.rows("SELECT * FROM companies WHERE status = 'SUCCESS' ORDER BY crno")
+        everywhere = {url: Page("<p>안내</p>") if "saramin" in url or "bizno" in url else page for url, page in pages.items()}
+        self.rows("DELETE FROM contacts WHERE crno IN (SELECT crno FROM companies WHERE status <> 'SUCCESS') RETURNING 1")
+        self.rows("DELETE FROM companies WHERE status <> 'SUCCESS' RETURNING 1")
+        # 묶음(5개)을 넘겨 이어져도 앞 묶음의 의심스러운 결과까지 저장하지 않는다
+        with mock.patch.object(runner, "MAX_UNREADABLE_IN_A_ROW", 7):
+            code, state = self.crawl(pages=everywhere)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.rows("SELECT * FROM companies ORDER BY crno"), before)
 
     def test_homepage_outage_keeps_earlier_contacts(self) -> None:
         self.crawl()
@@ -184,6 +228,47 @@ class RunTest(unittest.TestCase):
         self.assertEqual((code, state["saved"]), (130, 4))
         self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(4,)])
         self.assertEqual(len(backup.read_all(self.folder / "backup")[0]), 4)
+
+
+class HomepageLimitTest(unittest.TestCase):
+    def test_endless_homepage_is_given_up(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with (
+            mock.patch.object(homepage, "GIVE_UP_SECONDS", 0.05),
+            mock.patch.object(homepage, "_collect", lambda *_: release.wait(10)),
+        ):
+            result = homepage.collect("https://drip.example/", timeout=1)
+        self.assertEqual((result.unreachable, result.problem), (True, "홈페이지 응답이 끝나지 않음"))
+
+    def test_huge_file_is_cut(self) -> None:
+        web = FakeWeb({"https://big.example/": Page(b"x" * 300_000)})
+        with web.installed(), mock.patch.object(homepage, "MAX_PAGE_BYTES", 100_000):
+            response = homepage._get(requests.Session(), "https://big.example/")
+        assert response is not None
+        self.assertLess(len(response.text), 200_000)
+
+
+class ReplaceFileTest(unittest.TestCase):
+    """Windows에서 다른 프로그램이 파일을 열어 둔 상황."""
+
+    def replace(self, failures: int) -> tuple[bool, str]:
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.json"
+        path.write_text("이전")
+        real, left = Path.replace, [failures]
+
+        def busy(source: Path, target: Path) -> Path:
+            left[0] -= 1
+            if left[0] >= 0:
+                raise PermissionError("다른 프로세스가 사용 중")
+            return real(source, target)
+
+        with mock.patch.object(Path, "replace", busy), mock.patch.object(files, "RETRY_SECONDS", 0):
+            return files.replace_text(path, "새 내용"), path.read_text()
+
+    def test_retries_then_skips(self) -> None:
+        self.assertEqual(self.replace(3), (True, "새 내용"))
+        self.assertEqual(self.replace(1000), (False, "이전"), "못 써도 예외 없이 넘어간다")
 
 
 class ProgressTest(unittest.TestCase):

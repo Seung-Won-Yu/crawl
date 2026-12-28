@@ -9,10 +9,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import threading
 import time
 import unicodedata
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +29,11 @@ from .http_gate import REQUEST_HEADERS
 REQUEST_TIMEOUT = 10
 MAX_REDIRECT_HOPS = 3
 MAX_CONTACT_PAGES = 8
+MAX_PAGE_BYTES = 5_000_000
+# 기업 하나의 홈페이지에 쓰는 시간. 문의 화면은 앞의 시간까지만 새로 열고,
+# 뒤의 시간이 지나도 안 끝나면(조금씩 끝없이 보내는 서버) 포기한다.
+OPEN_PAGES_SECONDS = 120
+GIVE_UP_SECONDS = 180
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -141,7 +148,7 @@ def _get(session: requests.Session, url: str, deadline: float | None = None) -> 
         remaining = REQUEST_TIMEOUT if deadline is None else deadline - time.monotonic()
         if remaining <= 0:
             raise requests.Timeout("deadline")
-        return session.get(url, timeout=min(REQUEST_TIMEOUT, remaining), verify=verify)
+        return session.get(url, timeout=min(REQUEST_TIMEOUT, remaining), verify=verify, stream=True)
 
     try:
         try:
@@ -149,9 +156,19 @@ def _get(session: requests.Session, url: str, deadline: float | None = None) -> 
         except requests.exceptions.SSLError:
             # 인증서가 만료됐거나 잘못된 회사 홈페이지가 많다. 공개된 글을 읽기만 한다.
             response = request(verify=False)
+        with response:
+            if response.status_code >= 400:
+                return None
+            # 홈페이지 주소가 동영상이나 압축 파일일 때도 있어 앞부분만 받는다
+            body = bytearray()
+            for chunk in response.iter_content(65536):
+                body += chunk
+                if len(body) >= MAX_PAGE_BYTES:
+                    break
+            response._content = bytes(body)  # response.text가 이 값을 쓴다
     except requests.RequestException:
         return None
-    return response if response.status_code < 400 else None
+    return response
 
 
 def _page(response: requests.Response) -> Page:
@@ -567,7 +584,26 @@ def _open_contact_page(session: requests.Session, url: str) -> Page | None:
 
 def collect(homepage: str, *, timeout: float) -> HomepageResult:
     """homepage는 normalize_homepage()를 거친 주소. timeout은 첫 화면을 찾는 데 쓰는 전체 시간."""
+    outcome: Future[HomepageResult] = Future()
+
+    def work() -> None:
+        try:
+            outcome.set_result(_collect(homepage, timeout))
+        except BaseException as exc:  # noqa: BLE001 — 부른 쪽 스레드에서 다시 일으킨다
+            outcome.set_exception(exc)
+
+    # requests의 제한 시간은 조각과 조각 사이만 재므로 전체 시간은 바깥에서 잰다.
+    # 멈춘 스레드는 데몬이라 프로그램이 끝나는 것을 막지 않는다.
+    threading.Thread(target=work, name="homepage", daemon=True).start()
+    try:
+        return outcome.result(timeout=GIVE_UP_SECONDS)
+    except TimeoutError:
+        return HomepageResult(homepage, problem="홈페이지 응답이 끝나지 않음", unreachable=True)
+
+
+def _collect(homepage: str, timeout: float) -> HomepageResult:
     result = HomepageResult(homepage)
+    deadline = time.monotonic() + OPEN_PAGES_SECONDS
     with requests.Session() as session:
         session.headers.update(REQUEST_HEADERS)
         landing = _open_landing(session, homepage, timeout)
@@ -584,7 +620,11 @@ def collect(homepage: str, *, timeout: float) -> HomepageResult:
             return result
         pages = [landing]
         if not _emails(landing) and not _sns_links(landing):
-            opened = (_open_contact_page(session, url) for url in _contact_pages(landing))
+            opened = (
+                _open_contact_page(session, url)
+                for url in _contact_pages(landing)
+                if time.monotonic() < deadline
+            )
             pages += [page for page in opened if page is not None]
 
     sns: dict[str, str] = {}

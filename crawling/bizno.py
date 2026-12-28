@@ -111,4 +111,10 @@ def find_company(client: SourceClient, business_number: str) -> SourceInfo | Non
     if len(digits) != 10:
         return None
     response = client.get(f"{BASE_URL}/article/{digits}")
-    return parse_page(response.text) if response.ok else None
+    if not response.ok:
+        return None
+    info = parse_page(response.text)
+    if info is None:
+        client.raise_if_block_page(response)
+        return SourceInfo(trouble="unreadable")
+    return info

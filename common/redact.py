@@ -6,7 +6,8 @@ import re
 MASK = "***"
 
 # 프록시·DB 주소의 아이디와 비밀번호: scheme://user:pass@host → scheme://***@host
-_URL_CREDENTIALS_RE = re.compile(r"(?P<scheme>[a-z][a-z0-9+.\-]*://)[^\s/@'\"]+@", re.IGNORECASE)
+# 비밀번호에 /나 @가 그대로 들어 있어도 남지 않게 마지막 @까지 가린다
+_URL_CREDENTIALS_RE = re.compile(r"(?P<scheme>[a-z][a-z0-9+.\-]*://)[^\s'\"]+@", re.IGNORECASE)
 # 공공데이터 API 주소에 붙는 서비스 키, 흔한 비밀값 표기
 _KEY_VALUE_RE = re.compile(
     r"(?P<name>service_?key|api_?key|access_?token|token|password|passwd|pwd|secret)"

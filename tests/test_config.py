@@ -4,6 +4,7 @@ import os
 import unittest
 from unittest import mock
 
+import run_pipeline_from_db
 from common import config, redact
 
 
@@ -19,6 +20,23 @@ class RedactTest(unittest.TestCase):
     def test_plain_text_is_untouched(self) -> None:
         text = "selected 1,234 companies from https://a.example/b?page=1 (mail a@b.example)"
         self.assertEqual(text, redact.redact(text))
+
+    def test_password_with_special_characters(self) -> None:
+        for password in ("hid/den", "hid@den", "hid#den"):
+            text = redact.redact(f"ProxyError: http://user:{password}@proxy.example:8080 연결 실패")
+            self.assertEqual("ProxyError: http://***@proxy.example:8080 연결 실패", text)
+            self.assertEqual("proxy.example:8080", redact.proxy_label(f"http://user:{password}@proxy.example:8080"))
+
+    def test_malformed_proxy_is_refused_without_showing_it(self) -> None:
+        for entry in ("proxy.example:8080:user:hidden", "http://proxy.example:8080:user:hidden", "http://user:hid/den@h.example:80"):
+            with mock.patch.dict(os.environ, CRAWL_PROXIES=f"direct,{entry}"):
+                with self.assertRaises(config.SettingError) as caught:
+                    run_pipeline_from_db.lane_proxies()
+            self.assertIn("2번째", str(caught.exception))
+            self.assertNotIn("hid", str(caught.exception))
+        good = "direct,http://user:p%40ss@proxy.example:8080,proxy.example:3128"
+        with mock.patch.dict(os.environ, CRAWL_PROXIES=good):
+            self.assertEqual(["", *good.split(",")[1:]], run_pipeline_from_db.lane_proxies())
 
     def test_proxy_label(self) -> None:
         self.assertEqual("proxy.example:8080", redact.proxy_label("http://u:p@proxy.example:8080"))
