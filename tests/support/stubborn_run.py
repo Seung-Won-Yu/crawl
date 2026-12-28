@@ -12,13 +12,9 @@ from pathlib import Path
 
 from common.run_state import Log, RunState, record_run
 
-SLEEP = "import time; time.sleep(120)"
+SLEEP = "import time; time.sleep(60)"
 # 하위 프로그램을 하나 더 켜는 하위 프로그램
 NESTED = f"import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', '{SLEEP}']).pid, flush=True); {SLEEP}"
-
-
-def start(code: str, **options: object) -> subprocess.Popen[str]:
-    return subprocess.Popen([sys.executable, "-c", code], text=True, **options)  # type: ignore[call-overload]
 
 
 def main() -> int:
@@ -26,15 +22,13 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-root", type=Path, required=True)
     args = parser.parse_args()
-    # 작업을 시작하기 전에 켜서 부모 번호만 같다. 번호가 겹친 상관없는 프로그램을 대신한다
-    outsider = start(SLEEP)
 
     def work(state: RunState, _log: Log) -> None:
-        child = start(NESTED, stdout=subprocess.PIPE)
+        child = subprocess.Popen([sys.executable, "-c", NESTED], stdout=subprocess.PIPE, text=True)
         assert child.stdout is not None
-        inside = [child.pid, int(child.stdout.readline())]
-        state.update(phase="working", inside=inside, outsider=outsider.pid)
-        while True:
+        state.update(phase="working", children=[child.pid, int(child.stdout.readline())])
+        deadline = time.monotonic() + 60  # 시험이 도중에 실패해도 혼자 끝난다
+        while time.monotonic() < deadline:
             try:
                 time.sleep(0.2)
             except KeyboardInterrupt:

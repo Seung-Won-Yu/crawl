@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -19,7 +19,7 @@ import dashboard_api
 from dashboard import facets, queries
 from dashboard.pipeline_control import PipelineControl, PipelineError
 from tests.support import db, pg
-from tests.support.processes import end, hold, left_behind, survivors, wait_until_closed
+from tests.support.processes import Watched, left_behind, wait_until_closed
 
 COMPANIES = [
     # 번호, 회사명, 대표, 업종, 주소, 회사 형태, 직원 수, 상태, 수집일
@@ -345,30 +345,34 @@ class PipelineControlTest(unittest.TestCase):
         bystander = self.bystander()
         run_id = self.control._launch(lambda: ["-m", "tests.support.stubborn_run"])
         current = self.wait("working")
-        hold([current["pid"], *current["inside"], current["outsider"]])
-        self.addCleanup(end, current["outsider"])
+        started = Watched([current["pid"], *current["children"]])
         self.control.stop()
         self.wait("stopping")
+        self.assertEqual(len(started.running(seconds=0)), 3, "한 번 눌러서는 멈추지 않는 작업이다")
         self.assertEqual(self.control.stop(), run_id)
         self.wait("stopped")
-        self.assertEqual(survivors([current["pid"], *current["inside"]]), [], "작업이 켠 것은 모두 꺼져야 한다")
+        self.assertEqual(started.running(), [], "작업이 켠 것은 모두 꺼져야 한다")
         self.assertIsNone(bystander.poll(), "먼저 켜져 있던 프로그램은 남아야 한다")
-        if sys.platform == "win32":  # macOS·Linux는 번호가 아니라 묶음(프로세스 그룹)으로 끊는다
-            self.assertEqual(survivors([current["outsider"]], seconds=1), [current["outsider"]], "부모 번호만 같은 것은 남아야 한다")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows는 끝난 프로그램의 번호를 금방 다시 쓴다")
-    def test_force_stop_spares_whoever_got_the_number(self) -> None:
-        bystander = self.bystander()
+    def test_stop_spares_whoever_got_the_number(self) -> None:
+        """수집 프로그램이 예고 없이 끝나고, 그 번호를 나중에 켜진 다른 프로그램이 물려받았다."""
+        started = datetime.now() - timedelta(minutes=1)
+        heir = self.bystander()
         folder = self.root / "20260101_000000"
         folder.mkdir()
-        now = datetime.now().isoformat(timespec="seconds")
-        state = {"phase": "stopping", "pid": bystander.pid, "started_at": now, "updated_at": now}
+        state = {
+            "phase": "stopping",
+            "pid": heir.pid,
+            "started_at": started.isoformat(timespec="seconds"),
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
         (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
-        self.assertTrue(self.control.status()["running"])
-        self.control.stop()
-        self.assertEqual(self.control.status()["current"]["phase"], "stopped")
+        with self.assertRaisesRegex(PipelineError, "돌고 있는 작업이 없습니다"):
+            self.control.stop()
+        self.assertEqual(self.control.status()["current"]["phase"], "failed")
         with self.assertRaises(subprocess.TimeoutExpired, msg="번호를 물려받은 프로그램은 남아야 한다"):
-            bystander.wait(1)
+            heir.wait(1)
 
     def test_vanished_run_is_reported_as_failed(self) -> None:
         folder = self.root / "20260101_000000"

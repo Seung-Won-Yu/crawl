@@ -16,7 +16,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -42,22 +43,44 @@ class PipelineError(RuntimeError):
     """사용자에게 그대로 보여줄 실행·중지 실패 이유."""
 
 
-def _pid_alive(pid: int) -> bool:
+@contextmanager
+def _windows_process(pid: int, started_at: str) -> Iterator[bool]:
+    """started_at에 작업을 시작한 그 프로그램이 아직 돌고 있는지.
+
+    Windows는 끝난 프로그램의 번호를 금방 다시 쓴다. 작업을 시작한 뒤에 켜진 프로그램이면 번호만
+    물려받은 것이다. 이 안에 있는 동안에는 핸들을 쥐고 있어 번호가 넘어가지 않는다.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    query_limited_information, still_active = 0x1000, 259
+    kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle = wintypes.HANDLE(kernel32.OpenProcess(query_limited_information, False, pid))
+    if not handle:
+        yield False
+        return
+    try:
+        code = wintypes.DWORD()
+        created, *others = (wintypes.FILETIME() for _ in range(4))
+        read = kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and kernel32.GetProcessTimes(
+            handle, ctypes.byref(created), *map(ctypes.byref, others)
+        )
+        # FILETIME은 1601년부터 센 100나노초 단위다
+        created_at = ((created.dwHighDateTime << 32) + created.dwLowDateTime) / 10_000_000 - 11_644_473_600
+        # started_at은 켜진 직후에 초 단위로 내려 적히므로 1초까지는 먼저 켜진 것으로 본다
+        original = time.time() - created_at > _seconds_since(started_at) - 1
+        yield bool(read) and code.value == still_active and original
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _alive(pid: int, started_at: str) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
-        import ctypes
-
-        query_limited_information, still_active = 0x1000, 259
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(query_limited_information, False, pid)
-        if not handle:
-            return False
-        try:
-            code = ctypes.c_ulong()
-            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == still_active
-        finally:
-            kernel32.CloseHandle(handle)
+        with _windows_process(pid, started_at) as alive:
+            return alive
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -94,7 +117,7 @@ class PipelineControl:
                 continue
             running = (
                 state.get("phase") not in FINISHED_PHASES
-                and _pid_alive(int(state.get("pid") or 0))
+                and _alive(int(state.get("pid") or 0), str(state.get("started_at")))
                 and _seconds_since(state.get("updated_at")) < STALE_SECONDS
             )
             if not running and state.get("phase") not in FINISHED_PHASES:
@@ -203,7 +226,9 @@ class PipelineControl:
             if run["phase"] != "stopping":
                 (self.run_root / run["run_id"] / stopping.STOP_FILE).touch()
             elif sys.platform == "win32":
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+                with _windows_process(pid, run["started_at"]) as alive:
+                    if alive:
+                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
                 self._mark_stopped(run["run_id"])
             else:
                 # 화면에서 켠 작업은 하위 프로그램까지 한 묶음이다. 터미널에서 켠 것은 그 프로그램만 끊는다

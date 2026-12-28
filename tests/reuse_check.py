@@ -21,24 +21,29 @@ for _ in range(60):
     orphans[old_parent] = child
 print(f"주인 없는 부모 번호 {len(orphans)}개", flush=True)
 
-began, tried, hit = time.monotonic(), 0, None
-while hit is None and time.monotonic() - began < 180:
+def info(pid):
+    query = f"Get-CimInstance Win32_Process -Filter 'ProcessId={pid}' | ForEach-Object {{ '부모 ' + $_.ParentProcessId + ', 켜진 시각 ' + $_.CreationDate.ToString('HH:mm:ss.fff') }}"
+    command = ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + query]
+    return subprocess.run(command, capture_output=True, encoding="utf-8").stdout.strip()
+
+
+began, tried, kept, killed = time.monotonic(), 0, 0, 0
+while kept + killed < 6 and time.monotonic() - began < 200:
     batch = [subprocess.Popen(PING, **QUIET) for _ in range(120)]
     tried += len(batch)
-    hit = next((process for process in batch if process.pid in orphans), None)
+    for hit in [process for process in batch if process.pid in orphans]:
+        child = orphans.pop(hit.pid)
+        print(f"새 프로그램 {hit.pid} ({info(hit.pid)}) / 옛 자식 {child} ({info(child)})")
+        subprocess.run(["taskkill", "/PID", str(hit.pid), "/T", "/F"], capture_output=True)
+        hit.wait(10)
+        alive = info(child) != ""
+        kept, killed = kept + alive, killed + (not alive)
+        print("  → 옛 자식이", "남음" if alive else "꺼짐", flush=True)
+        if kept + killed >= 6:
+            break
     for process in batch:
-        if process is not hit:
-            process.kill()
-            process.wait()
-    del batch
-if hit is None:
-    print(f"재현 못 함: {tried}개를 켜도 번호가 겹치지 않음")
-else:
-    child = orphans[hit.pid]
-    print(f"{tried}개째 안에서 번호 {hit.pid}가 겹침. 먼저 켜져 있던 옛 자식은 {child}")
-    result = subprocess.run(["taskkill", "/PID", str(hit.pid), "/T", "/F"], capture_output=True, text=True, errors="replace")
-    print(result.stdout, result.stderr)
-    time.sleep(1)
-    alive = str(child) in subprocess.run(["tasklist", "/FI", f"PID eq {child}", "/NH"], capture_output=True, text=True, errors="replace").stdout
-    print("결과: 옛 자식이", "남았다 → /T는 상관없는 프로그램을 끊지 않음" if alive else "꺼졌다 → /T가 상관없는 프로그램까지 끊음")
+        process.kill()
+        process.wait()
+    del batch, process
+print(f"결과: 프로그램 {tried}개를 켜서 번호가 겹친 {kept + killed}번 가운데 옛 자식이 남은 것 {kept}번, 꺼진 것 {killed}번")
 subprocess.run(["taskkill", "/IM", "ping.exe", "/F"], capture_output=True)
