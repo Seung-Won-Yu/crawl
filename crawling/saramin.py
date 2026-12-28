@@ -80,6 +80,8 @@ def _text(tag: Tag | None) -> str:
 NAME_THRESHOLD = 0.5
 
 
+# 대표자가 서로 다르면 '(주)' 같은 표기를 뺀 이름이 똑같을 때만 같은 회사로 본다 (대표자가 바뀐 경우)
+SAME_NAME = 1.0
 def _name_key(value: str) -> str:
     return re.sub(r"[^0-9A-Za-z가-힣]+", "", COMPANY_SUFFIX_RE.sub("", _space(value).lower()))
 
@@ -94,7 +96,8 @@ def name_score(expected: str, actual: str) -> float:
 
 
 def _representative_names(value: str) -> set[str]:
-    parts = re.split(r"[,/·ㆍ&]|및|외", _space(value))
+    named = re.sub(r"외\s*\d+\s*[명인]", " ", _space(value))  # '김가온 외 1명'의 '1명'은 이름이 아니다
+    parts = re.split(r"[,/·ㆍ&]|및|외", named)
     return {re.sub(r"[^0-9A-Za-z가-힣]", "", part.lower()) for part in parts} - {""}
 
 
@@ -135,9 +138,13 @@ def choose_candidate(
         by_name = name_score(name, item.name)
         by_address = address_similarity(address, item.address)
         matches = (
-            by_name >= NAME_THRESHOLD,
-            same_representative(representative, item.representative),
+            by_name >= (SAME_NAME if different_person else NAME_THRESHOLD),
+            same_person,
             by_address >= address_threshold,
+        same_person = same_representative(representative, item.representative)
+        different_person = not same_person and all(
+            map(_representative_names, (representative, item.representative))
+        )
         )
         return sum(matches), by_name, by_address
 

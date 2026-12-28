@@ -6,7 +6,7 @@ import time
 import unittest
 from typing import Any
 
-from crawling import merge
+from crawling import merge, saramin
 from crawling.homepage import HomepageResult, normalize_homepage
 from crawling.http_gate import RequestGate, SourceUnavailable
 from crawling.saramin import Candidate, SourceInfo, choose_candidate
@@ -36,6 +36,19 @@ class SameCompanyTest(unittest.TestCase):
         self.assertIsNone(choose(candidate("한빛정밀", "부산 사상구 없는로 1", "박누리")), "이름만 같음")
         self.assertIsNone(choose(candidate("미리내전자", ADDRESS, "박누리")), "같은 건물")
         self.assertIsNone(choose())
+
+    def test_different_representative_needs_the_same_name(self) -> None:
+        for name in ("한빛산업", "한빛정밀공업", "한빛정"):
+            self.assertIsNone(choose(candidate(name, ADDRESS, "박누리")), name)
+            self.assertEqual(choose(candidate(name, ADDRESS, "")), name, "대표자를 모르면 이름과 주소로")
+        self.assertEqual(choose(candidate("(주)한빛정밀", ADDRESS, "박누리")), "(주)한빛정밀", "대표자가 바뀐 회사")
+
+    def test_headcount_is_not_a_name(self) -> None:
+        def same(left: str, right: str) -> bool:
+            return saramin.same_representative(left, right)
+
+        self.assertFalse(same("김가온 외 1명", "박누리 외 1명"))
+        self.assertTrue(same("김가온 외 1명", "김가온, 박누리"))
 
     def test_best_candidate_wins(self) -> None:
         weaker = candidate("한빛정밀산업", address=ADDRESS)
