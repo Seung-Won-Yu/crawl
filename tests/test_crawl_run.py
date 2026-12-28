@@ -24,6 +24,7 @@ from tests.support.crawl import fake_crawler
 from tests.support.fake_web import FakeWeb, Page
 from tests.support.samples import Scenario, scenarios
 
+UNREADABLE = "가람상사"  # 표본 가운데 예상과 다른 화면을 받는 기업
 PREPROCESSED_COLUMNS = {
     "crno": "crno",
     "corpNm": "company_name",
@@ -47,6 +48,20 @@ def insert_companies(connection: Any, items: list[Scenario]) -> None:
         for item in items:
             values = [item.row[key] or None for key in PREPROCESSED_COLUMNS.values()]
             cursor.execute(f"INSERT INTO preprocessed ({names}) VALUES ({holders})", values)
+
+
+def unreadable_finishes(position: int) -> Any:
+    """기업이 끝나는 순서를 고정한다. 동시에 처리하므로 실제로는 매번 다르다.
+
+    예상과 다른 화면을 받은 기업(UNREADABLE)은 뒤에 끝난 기업이 제대로 읽혀야 저장된다.
+    """
+
+    def ordered(futures: dict[Any, dict[str, str]]) -> Any:
+        odd = [future for future, row in futures.items() if row["company_name"] == UNREADABLE]
+        rest = [future for future in futures if future not in odd]
+        return iter(rest[:position] + odd + rest[position:])
+
+    return mock.patch.object(runner, "in_finished_order", ordered)
 
 
 class RunTest(unittest.TestCase):
@@ -201,18 +216,29 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.rows(success), before)
 
-    def test_stop_keeps_finished_companies(self) -> None:
+    def stop_after_three(self, unreadable_at: int) -> tuple[int, int]:
+        """3개가 끝났을 때 멈춘다. (종료 코드, 저장한 기업 수)."""
         real = progress.Progress.record
 
-        def stop_after_three(self_: progress.Progress, *args: str) -> None:
+        def record(self_: progress.Progress, *args: str) -> None:
             real(self_, *args)
             if self_.done == 3:
                 raise KeyboardInterrupt
 
-        with mock.patch.object(progress.Progress, "record", stop_after_three):
+        with mock.patch.object(progress.Progress, "record", record), unreadable_finishes(unreadable_at):
             code, state = self.crawl()
-        self.assertEqual((code, state["saved"]), (runner.EXIT_STOPPED, 3))
+        return code, state["saved"]
+
+    def test_stop_keeps_finished_companies(self) -> None:
+        self.assertEqual(self.stop_after_three(unreadable_at=1), (runner.EXIT_STOPPED, 3))
         self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(3,)])
+
+    def test_stop_leaves_unreadable_company_for_next_time(self) -> None:
+        self.assertEqual(self.stop_after_three(unreadable_at=2), (runner.EXIT_STOPPED, 2))
+        [crno] = [item.row["crno"] for item in self.items if item.row["company_name"] == UNREADABLE]
+        saved = [row[0] for row in self.rows("SELECT crno FROM companies")]
+        self.assertEqual(len(saved), 2)
+        self.assertNotIn(crno, saved)
 
     def test_stop_while_saving_waits_for_the_save(self) -> None:
         real = backup.write_company
@@ -223,7 +249,7 @@ class RunTest(unittest.TestCase):
                 time.sleep(0.01)  # 신호를 받을 틈
             real(*args)
 
-        with mock.patch.object(backup, "write_company", stop_during_first):
+        with mock.patch.object(backup, "write_company", stop_during_first), unreadable_finishes(0):
             code, state = self.crawl("--group-size", "4", "--group-pause", "0")
         self.assertEqual((code, state["saved"]), (130, 4))
         self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(4,)])
