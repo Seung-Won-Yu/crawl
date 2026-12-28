@@ -206,12 +206,43 @@ PREPROCESS_INSERT_COLUMNS = (
        "enpFxno_norm", "enpHmpgUrl_norm")
 )
 
-PREPROCESS_SQL = (
-    "INSERT INTO public.preprocessed (\n    "
-    + ", ".join(f'"{column}"' for column in PREPROCESS_INSERT_COLUMNS)
-    + "\n)"
-    + PREPROCESS_SELECT
-)
+_INSERT_COLUMNS = ", ".join(f'"{column}"' for column in PREPROCESS_INSERT_COLUMNS)
+
+# 새 목록은 임시 테이블에 만든 뒤 옮긴다. 기존 행을 지우지 않으므로 그 기업에 딸린
+# 수집 결과(companies, contacts)와 영업 상태가 그대로 남는다.
+NEW_LIST_SQL = f"""
+CREATE TEMP TABLE new_list (LIKE public.preprocessed) ON COMMIT DROP;
+INSERT INTO new_list ({_INSERT_COLUMNS}){PREPROCESS_SELECT};
+CREATE UNIQUE INDEX ON new_list (crno);
+ANALYZE new_list;
+"""
+
+# 사업자번호가 바뀐 기업은 영업 상태를 다시 확인해야 한다.
+FORGET_CHANGED_STATUS_SQL = """
+DELETE FROM public.company_status AS s
+USING public.preprocessed AS old, new_list AS new
+WHERE old.crno = s.crno AND new.crno = s.crno
+  AND COALESCE(old.bzno, '') <> COALESCE(new.bzno, '')
+"""
+
+UPSERT_LIST_SQL = f"""
+INSERT INTO public.preprocessed ({_INSERT_COLUMNS})
+SELECT {_INSERT_COLUMNS} FROM new_list
+ON CONFLICT (crno) DO UPDATE SET {", ".join(
+    f'"{column}" = EXCLUDED."{column}"' for column in PREPROCESS_INSERT_COLUMNS if column != "crno"
+)}
+"""
+
+# 새 목록에서 사라진 기업. 연락처를 모아 둔 기업은 남긴다.
+DELETE_GONE_SQL = """
+CREATE TEMP TABLE gone ON COMMIT DROP AS
+SELECT p.crno FROM public.preprocessed AS p
+WHERE NOT EXISTS (SELECT 1 FROM new_list AS n WHERE n.crno = p.crno)
+  AND NOT EXISTS (SELECT 1 FROM public.companies AS c WHERE c.crno = p.crno)
+  AND NOT EXISTS (SELECT 1 FROM public.contacts AS t WHERE t.crno = p.crno);
+DELETE FROM public.profit_status USING gone WHERE profit_status.crno = gone.crno;
+DELETE FROM public.preprocessed USING gone WHERE preprocessed.crno = gone.crno;
+"""
 
 # 재구축 시 preprocessed에 없으면 추가하는 파생 컬럼 (스키마 파일과 동일하게 유지)
 PREPROCESSED_EXTRA_COLUMNS = (

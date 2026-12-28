@@ -1,6 +1,7 @@
 # ax_db_updater — 원천 데이터 갱신
 
 금융위원회·국세청 공공 API에서 기업 목록, 영업 상태, 재무를 받아 DB에 넣는다.
+대시보드의 **연결 설정 → 자료 준비**가 아래 명령을 순서대로 실행한다. 여기는 직접 실행할 때의 설명이다.
 설정은 저장소 루트의 `.env`를 쓴다 (`POSTGRES_PASSWORD`, `API_SERVICE_KEY`).
 
 ## 기업 목록과 영업 상태
@@ -21,7 +22,9 @@ python ax_db_updater/rebuild_database_streaming.py
 
 - 중간에 끊기면 같은 명령으로 이어진다. 처음부터 다시 받으려면 `--restart-raw`.
 - 두 쪽만 시험 삼아 받기: `--stages raw --restart-raw --max-raw-pages 2` (기존 `raws`는 바뀌지 않는다)
-- `preprocess`는 `companies`와 `contacts`를 비운다. 자료가 있으면 멈추며, 정말 비울 때만 `--allow-reset-crawler-data`를 붙인다.
+- 끊긴 뒤 전체 건수가 바뀌었으면 앞뒤 쪽이 어긋나므로 스스로 처음부터 다시 받는다.
+- `preprocess`는 새 목록을 기존 목록에 덮어쓴다. 수집해 둔 `companies`·`contacts`와 영업 상태는 그대로 두고,
+  사업자번호가 바뀐 기업만 영업 상태를 다시 확인한다. 새 목록에서 사라진 기업은 연락처가 없을 때만 지운다.
 - 같은 사업자번호를 여러 법인이 쓰면 지우지 않고 `bzno_shared`로 표시한다. 수집 대상에는 그중 하나만 들어간다.
 - 사업자번호가 없는 기업은 상태를 `NoBizNo`로 남긴다.
 

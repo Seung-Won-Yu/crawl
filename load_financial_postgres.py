@@ -158,9 +158,9 @@ def copy_csv(cursor, table: str, columns: tuple[str, ...], path: Path) -> None:
 
 def rebuild_summary_tables(cursor) -> tuple[int, int]:
     """raw → yearly → latest 재생성. 반환: (yearly_rows, latest_rows)."""
-    print("rebuilding company_financial_summary_yearly...")
+    print("연도별 재무 요약을 만드는 중", flush=True)
     cursor.execute(REBUILD_YEARLY_SQL)
-    print("rebuilding company_financial_summary_latest...")
+    print("최신 재무 요약을 만드는 중", flush=True)
     cursor.execute(REBUILD_LATEST_SQL)
     for table in SUMMARY_TABLES:
         cursor.execute(f"ANALYZE {table}")
@@ -188,10 +188,10 @@ def main() -> int:
         )
         validate_header(args.raw_csv, RAW_COLUMNS, raw_source_columns)
         raw_csv_rows = csv_count(args.raw_csv)
-        print(f"validated: raw_csv={raw_csv_rows:,}")
+        print(f"CSV 확인: {raw_csv_rows:,}건", flush=True)
 
     if not args.apply:
-        print("dry run complete; add --apply to write to the database")
+        print("확인만 했습니다. DB에 넣으려면 --apply를 붙이세요")
         return 0
 
     connection = config.connect("admin", application_name="financial_csv_loader")
@@ -209,7 +209,7 @@ def main() -> int:
                 cursor.execute(
                     "TRUNCATE TABLE public.financial_statements_raw RESTART IDENTITY"
                 )
-                print("loading financial_statements_raw...")
+                print("재무를 DB에 넣는 중", flush=True)
                 copy_csv(cursor, "financial_statements_raw", RAW_COLUMNS, args.raw_csv)
                 cursor.execute("ANALYZE public.financial_statements_raw")
                 cursor.execute("SELECT count(*) FROM public.financial_statements_raw")
@@ -218,15 +218,13 @@ def main() -> int:
                     raise RuntimeError(
                         f"row count mismatch: raw={raw_db_rows}/{raw_csv_rows}"
                     )
-                print(f"loaded: financial_statements_raw={raw_db_rows:,}")
             yearly_rows, latest_rows = rebuild_summary_tables(cursor)
     finally:
         connection.close()
 
-    print(f"rebuilt: company_financial_summary_yearly={yearly_rows:,}")
-    print(f"rebuilt: company_financial_summary_latest={latest_rows:,}")
+    print(f"재무 요약: 연도별 {yearly_rows:,}건, 기업 {latest_rows:,}개")
     changed = facets.refresh_columns(facets.REFRESH_FINANCIALS_SQL)
-    print(f"dashboard list updated: {changed:,}")
+    print(f"목록에 반영한 기업 {changed:,}개")
     return 0
 
 

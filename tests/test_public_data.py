@@ -150,12 +150,39 @@ class RebuildTest(unittest.TestCase):
         targets = db.select(self.connection, "SELECT crno FROM crawl_targets", key="crno")
         self.assertEqual({"9999110000001", "9999110000002"}, set(targets))
 
-        # 수집 결과가 있으면 전처리 재구축은 명시적 허락 없이 지우지 않는다.
+    def test_new_list_keeps_collected_contacts(self) -> None:
+        self.assertEqual(0, self.run_main("--restart-raw"))
         with self.connection.cursor() as cursor:
-            cursor.execute("INSERT INTO companies (crno, company_name) VALUES ('9999110000001', '가온정밀')")
-        with self.assertRaisesRegex(RuntimeError, "allow-reset-crawler-data"):
-            self.run_main("--stages", "preprocess")
-        self.assertEqual(1, len(db.select(self.connection, "SELECT * FROM companies", key="crno")))
+            for crno in ("9999110000001", "9999110000002"):
+                cursor.execute("INSERT INTO companies (crno, company_name) VALUES (%s, '표본')", (crno,))
+                cursor.execute("INSERT INTO contacts (crno, contact_type, contact_value) VALUES (%s, 'email', 'a@b.example')", (crno,))
+            cursor.execute("UPDATE company_status SET status = '폐업자', checked_at = '2020-01-01' WHERE crno = '9999110000001'")
+        changed = [
+            {**self.COMPANIES[0], "corpNm": "가온정밀(새이름)"},  # 이름만 바뀜 → 상태는 그대로
+            {"crno": "9999110000004", "corpNm": "라온기계", "bzno": "0000000004"},  # 새 기업
+            # 0002(연락처 있음)와 0003(없음)은 새 목록에 없다
+        ]
+        with mock.patch.object(self, "COMPANIES", changed):
+            self.assertEqual(0, self.run_main("--restart-raw"))
+        listed = db.select(self.connection, "SELECT * FROM preprocessed", key="crno")
+        self.assertEqual({"9999110000001", "9999110000002", "9999110000004"}, set(listed))
+        self.assertEqual("가온정밀(새이름)", listed["9999110000001"]["corpNm"])
+        self.assertEqual(2, len(db.select(self.connection, "SELECT * FROM contacts", key="crno")))
+        statuses = db.select(self.connection, "SELECT * FROM company_status", key="crno")
+        self.assertEqual(("폐업자", "2020-01-01"), (statuses["9999110000001"]["status"], str(statuses["9999110000001"]["checked_at"])))
+
+        with mock.patch.object(self, "COMPANIES", [{**changed[0], "bzno": "0000000009"}, changed[1]]):
+            self.assertEqual(0, self.run_main("--restart-raw"))
+        statuses = db.select(self.connection, "SELECT * FROM company_status", key="crno")
+        self.assertEqual("계속사업자", statuses["9999110000001"]["status"], "사업자번호가 바뀌면 다시 확인한다")
+
+    def test_old_partial_download_starts_over(self) -> None:
+        with self.assertRaises(public_api.PublicApiError):
+            self.run_main("--restart-raw", fail_page=3)
+        grown = [*self.COMPANIES, {"crno": "9999110000005", "corpNm": "마루상사", "bzno": "0000000005"}]
+        with mock.patch.object(self, "COMPANIES", grown):  # 며칠 뒤 이어받으니 전체 건수가 늘었다
+            self.assertEqual(0, self.run_main())
+        self.assertEqual(4, len(db.select(self.connection, "SELECT * FROM raws", key="crno")))
 
 
 if __name__ == "__main__":

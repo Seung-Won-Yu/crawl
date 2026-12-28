@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import re
 import time
 from datetime import date
 from typing import Any, Callable, Iterable, Iterator, TypeVar
@@ -43,6 +44,16 @@ def _with_retries(label: str, request: Callable[[], Result], max_retries: int) -
     raise ValueError("max_retries는 1 이상이어야 합니다")
 
 
+def _json(response: requests.Response) -> Any:
+    """키나 활용신청에 문제가 있으면 포털은 JSON 대신 XML로 이유를 보낸다. 그 이유를 살린다."""
+    if response.content.lstrip().startswith(b"<"):
+        text = response.content.decode("utf-8", errors="replace")
+        if reason := re.search(r"<returnAuthMsg>\s*([^<]+?)\s*</returnAuthMsg>", text):
+            raise ValueError(f"API 오류 {reason[1]}")
+    response.raise_for_status()
+    return response.json()
+
+
 def _items(value: Any) -> list[dict[str, Any]]:
     """결과가 0건이면 items가 빈 문자열, 1건이면 목록이 아닌 dict 하나로 온다."""
     if isinstance(value, dict) and "item" in value:
@@ -55,7 +66,7 @@ def _items(value: Any) -> list[dict[str, Any]]:
 
 
 def fetch_page(
-    url: str, key: str, page: int, page_size: int, *, max_retries: int = 5
+    url: str, key: str, page: int, page_size: int, *, max_retries: int = 5, timeout: int = 60
 ) -> tuple[int, int, list[dict[str, Any]]]:
     """한 페이지를 받아 (페이지 번호, 전체 건수, 항목)을 돌려준다.
 
@@ -67,10 +78,9 @@ def fetch_page(
         response = requests.get(
             url,
             params={"serviceKey": key, "pageNo": page, "numOfRows": page_size, "resultType": "json"},
-            timeout=60,
+            timeout=timeout,
         )
-        response.raise_for_status()
-        payload = response.json()["response"]
+        payload = _json(response)["response"]
         header = payload.get("header") or {}
         if str(header.get("resultCode")) != "00":
             raise ValueError(f"API 오류 {header.get('resultCode')} {header.get('resultMsg')}")
@@ -86,7 +96,7 @@ def fetch_page(
 
 
 def fetch_business_status(
-    rows: list[tuple[str, str]], key: str, *, max_retries: int = 3
+    rows: list[tuple[str, str]], key: str, *, max_retries: int = 3, timeout: int = 30
 ) -> list[tuple[str, str, date]]:
     """(crno, 사업자번호) 묶음의 국세청 상태를 (crno, 상태, 확인일)로 돌려준다."""
     numbers = [number for _, number in rows]
@@ -97,10 +107,9 @@ def fetch_business_status(
             params={"serviceKey": key},
             json={"b_no": numbers},
             headers={"Accept": "application/json"},
-            timeout=30,
+            timeout=timeout,
         )
-        response.raise_for_status()
-        data = response.json().get("data")
+        data = _json(response).get("data")
         # data 없는 응답을 받아들이면 묶음 전체가 'Unknown'으로 저장된다.
         if not isinstance(data, list) or not data:
             raise ValueError("상태 목록이 없는 응답입니다")
