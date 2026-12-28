@@ -25,7 +25,7 @@ from common import config
 from dashboard import prepare, settings
 from dashboard.pipeline_control import PipelineControl, PipelineError
 from tests.support import db, pg
-from tests.support.processes import left_behind
+from tests.support.processes import left_behind, wait_until_closed
 
 NAMES = ("HOST", "PORT", "DB", "PASSWORD", "ADMIN_PASSWORD", "UPLOADER_PASSWORD", "CRAWLER_PASSWORD")
 OURS = {*(f"POSTGRES_{name}" for name in NAMES), "DB_HOST", "DB_PORT", "DB_NAME", "DB_PASSWORD", "API_SERVICE_KEY"}
@@ -255,6 +255,7 @@ class PrepareTest(EnvFileCase):
         while time.monotonic() < deadline:
             current = self.control.status("prepare")["current"]
             if current and not current["running"]:
+                wait_until_closed(self.control)
                 return current
             time.sleep(0.05)
         self.fail("끝나지 않음")

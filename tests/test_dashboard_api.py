@@ -15,7 +15,7 @@ import dashboard_api
 from dashboard import facets, queries
 from dashboard.pipeline_control import PipelineControl, PipelineError
 from tests.support import db, pg
-from tests.support.processes import left_behind
+from tests.support.processes import left_behind, wait_until_closed
 
 COMPANIES = [
     # 번호, 회사명, 대표, 업종, 주소, 회사 형태, 직원 수, 상태, 수집일
@@ -286,6 +286,8 @@ class PipelineControlTest(unittest.TestCase):
         while time.monotonic() < deadline:
             current = self.control.status()["current"]
             if current and current["phase"] == phase:
+                if not current["running"]:
+                    wait_until_closed(self.control)
                 return current
             time.sleep(0.05)
         self.fail(f"{phase} 단계가 되지 않음: {current}\n{self.control.log_tail(current['run_id'])}")

@@ -1,9 +1,17 @@
-"""켠 작업이 남긴 하위 프로그램 찾기."""
+"""화면에서 켠 작업이 닫히기를 기다리고, 남은 하위 프로그램을 찾는다."""
 from __future__ import annotations
 
 import subprocess
 import sys
 import time
+
+from dashboard.pipeline_control import PipelineControl
+
+
+def wait_until_closed(control: PipelineControl) -> None:
+    """상태에 '끝남'을 적은 뒤에도 잠깐 살아서 로그 파일을 쥐고 있다. Windows는 그동안 폴더를 지우지 못한다."""
+    if control._process is not None:
+        control._process.wait(10)
 
 
 def left_behind(leader: int, seconds: float = 5) -> list[str]:
