@@ -1,193 +1,155 @@
 # Pyxis — Company Intelligence
 
-전국 법인(금융위 공공데이터) 기반 기업 정보·연락처·재무 조회 플랫폼.
-PostgreSQL(`ax_consult`)을 중심으로 **전처리 → 크롤링 → 대시보드**가 연결된다.
+공공데이터의 전국 법인 목록에 연락처와 재무를 붙여, 지역·업종·규모로 찾아보는 기업 조회 도구.
+PostgreSQL(`ax_consult`)을 가운데 두고 **원천 정리 → 연락처 수집 → 대시보드**로 이어진다.
 
 ```
-금융위 API ──> raws ──> preprocessed ──┬─ profit_status   (영리 판정)
-                                       └─ company_status  (국세청 계속사업자)
-                                              │
-                              crawl_targets 뷰 (계속사업자·영리만, 37.5만)
-                                              │
-                        사람인·비즈노 크롤링 ──> companies / contacts
-                                              │
+금융위 기업 API ──> raws ──> preprocessed ──┬─ profit_status   (영리 여부)
+                                            └─ company_status  (국세청 영업 상태)
+                                                   │
+                                   crawl_targets 뷰 (영업 중인 영리 기업)
+                                                   │
+                     사람인·비즈노·기업 홈페이지 ──> companies / contacts
+                                                   │
 금융위 재무 API ──> financial_statements_raw ──> yearly / latest
-                                              │
-                                    대시보드 (FastAPI :8000 + React)
+                                                   │
+                        company_facets (필터 캐시) ──> 대시보드 (FastAPI + React)
 ```
 
----
-
-## 1. 요구사항
-
-- **Python 3.11** (Windows 예: `C:\Users\<사용자>\AppData\Local\Programs\Python\Python311\python.exe`)
-- **PostgreSQL** — DB `ax_consult` (127.0.0.1:5432)
-- **Node.js** — 프런트 빌드에 필요
+## 1. 화면만 먼저 보기 (DB·키 없이)
 
 ```bash
+cd dashboard_src
+npm ci
+npm run demo
+```
+
+터미널에 나온 주소를 열면 지어낸 기업 72개로 모든 화면을 볼 수 있다. 실제 기업 정보는 들어 있지 않다.
+
+## 2. 설치
+
+- Python 3.11 이상
+- Node.js 22 권장 (20.19 이상이면 빌드된다)
+- PostgreSQL 16
+- Chrome 또는 Edge — 자바스크립트로 그려지는 홈페이지를 읽을 때 쓴다. 없으면 그 기업의 연락처를 덜 찾는다
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-프런트 빌드 (최초 1회 필수 — `dist`는 저장소에 포함되지 않는다):
-
-```bash
-cd dashboard_src && npm ci && npm run build
-```
-
-`.env` 생성 (`.env.example`을 복사해 값을 채운다 — `.env`는 git에 올라가지 않는다):
-
-```bash
 cp .env.example .env
+cd dashboard_src && npm ci && npm run build && cd ..
 ```
 
-| 키 | 용도 |
-|---|---|
-| `POSTGRES_PASSWORD` | DB 접속 (postgres/db_uploader/db_crawler 공용 비밀번호) |
-| `API_SERVICE_KEY` | 금융위 기업·재무 API + 국세청 상태조회 공용 키 |
-| `CRAWL_PROXIES` | 크롤링 레인 (예: `direct,http://user:pass@host:port`) |
+Windows (PowerShell):
 
----
+```powershell
+py -3.11 -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+cd dashboard_src; npm ci; npm run build; cd ..
+```
 
-## 2. 대시보드 서버 실행 (가장 자주 쓰는 명령)
+`.env`에 `POSTGRES_PASSWORD`와 `API_SERVICE_KEY`(공공데이터포털)를 채운다. 나머지 항목은 `.env.example`에 설명이 있다.
+빈 PostgreSQL이라면 DB·계정·테이블을 만든다. 이미 있는 테이블의 내용은 지우지 않는다.
+
+```bash
+python restore_local_database.py            # 무엇을 할지 보기
+python restore_local_database.py --apply
+```
+
+## 3. 대시보드 켜기
 
 ```bash
 python -m uvicorn dashboard_api:app --host 127.0.0.1 --port 8000
 ```
 
-→ 브라우저에서 **http://127.0.0.1:8000**
+브라우저에서 **http://127.0.0.1:8000**. 파이썬 파일을 고치면 서버를 다시 켜고, 화면을 고치면
+`cd dashboard_src && npm run build` 뒤 새로고침한다.
 
-- 홈 / 대시보드 / 기업 조회 / **데이터 수집**(크롤링 실행 버튼) 전부 이 서버 하나로 동작
-- `--reload` 없이 실행하므로 **백엔드(.py) 수정 시 재시작 필요**
-- 프런트는 `dashboard_src/dist`를 서빙하므로 위 빌드가 선행되어야 함
+- 목록 위의 **자료 기준일**은 웹 수집, 기업 목록, 재무가 각각 언제 자료인지 보여준다.
+- 수집 실행·중지와 로그는 **서버를 켠 컴퓨터에서 127.0.0.1로 접속했을 때만** 열린다. 다른 컴퓨터나 공유 링크에도
+  열려면 `.env`에 `DASHBOARD_ALLOW_REMOTE_PIPELINE=1`을 넣는다. 로그인 기능이 없으므로 주소를 아는 사람은 누구나 실행할 수 있게 된다.
+- 조회 화면에도 로그인이 없다. 외부에 주소를 공유하면 연락처까지 그대로 보인다.
 
-### 프런트를 수정했을 때만
+## 4. 연락처 수집
 
-```powershell
-cd dashboard_src
-npm ci               # 최초 1회 (이미 설치되어 있으면 생략)
-npm run build        # dist/ 재생성 → 서버 재시작 없이 브라우저 새로고침(Ctrl+F5)
+대시보드의 **데이터 수집**에서 실행하거나 명령으로 실행한다.
+
+```bash
+python run_pipeline_from_db.py --dry-run --skip-existing    # 대상 수와 설정만 확인
+python run_pipeline_from_db.py --skip-existing --limit 100  # 아직 수집하지 않은 기업 100개
 ```
 
-스타일 수정 위치: `src/styles/` — `theme.css`(색·토큰), `base.css`(리셋·스크롤),
-`components.css`(브랜드 밴드·흐름 캔버스), `animations.css`(모션).
-`src/index.css`는 순서만 정의하는 진입점이므로 직접 수정하지 않는다.
+50개마다 저장하므로 중간에 멈춰도 `--skip-existing`(화면의 *신규분만*)으로 다시 실행하면 이어진다.
+진행 상황과 로그는 `data/pipeline_web_runs/<실행 ID>/`에 남고, 결과 사본은 `CRAWL_BACKUP_DIR`에 쌓인다. 둘 다 git에 올라가지 않는다.
 
----
+| 화면 표시 | DB 상태 | 뜻 |
+|---|---|---|
+| 이메일·SNS 확보 | `SUCCESS` | 이메일이나 SNS를 찾았다 |
+| 홈페이지만 확인 | `CHECK` | 홈페이지는 있으나 이메일·SNS가 없거나 접속되지 않는다 |
+| 찾지 못함 | `FAILED` | 같은 회사로 볼 자료나 홈페이지 주소가 없다 |
+| 다음에 다시 시도 | 저장 안 함 | 사람인·비즈노를 읽지 못했다. 기존 값은 그대로 두고 다음 실행에서 다시 한다 |
+| 처리 오류 | 저장 안 함 | 그 기업을 처리하다 오류가 났다. 나머지는 계속한다 |
 
-## 3. 데이터 수집 (크롤링)
+- 회사명·대표자·주소 가운데 **둘 이상 맞을 때만** 같은 회사로 본다.
+- 사람인·비즈노를 10개 기업 연속으로 읽지 못하면 스스로 멈춘다.
+- 연락처는 `payload/contact_quality.py` 규칙(가린 번호, 가짜 번호, 잘못된 이메일 제외)을 통과한 것만 저장한다.
 
-**방법 A — 대시보드에서 (권장)**: `데이터 수집` 탭 → dry-run 해제 → *이미 수집된 기업 제외(신규분만)* 체크 유지 → 실행.
-"신규분만"이 곧 재개 메커니즘이다: 50개 그룹마다 DB에 저장되므로 중단 후 다시 실행하면 미수집분부터 이어간다.
+## 5. 원천 데이터 갱신
 
-**방법 B — CLI**:
-
-```powershell
-python run_pipeline_from_db.py --skip-existing
+```bash
+python ax_db_updater/rebuild_database_streaming.py                                   # 기업 목록 전체 (약 128만 건)
+python ax_db_updater/rebuild_database_streaming.py --stages refresh --refresh-days 30 # 영업 상태만 다시 확인
+python ax_db_updater/download_financial_info_csv.py                                  # 재무 받기 (약 270만 행)
+python load_financial_postgres.py --apply                                            # 재무를 DB에 넣기
 ```
 
-- 수집 대상은 `public.crawl_targets` 뷰(계속사업자+영리)가 기본. 전체가 필요하면 `python -m crawling.runner --no-status-filter`
-- 산출 로그: `data/pipeline_web_runs/<run_id>/pipeline.log`, 상태: 같은 폴더 `state.json`
-- 연락처는 `payload/contact_quality.py` 게이트(마스킹·가짜번호·불량 이메일 차단)를 통과한 것만 적재됨
+단계와 재개 방법은 [ax_db_updater/README.md](ax_db_updater/README.md)에 있다.
 
----
-
-## 4. 원천 데이터 갱신
-
-### 4-1. 기업정보 + 전처리 전체 파이프라인
-
-```powershell
-python ax_db_updater\rebuild_database_streaming.py                # raw→preprocess→profit→status 전체
-python ax_db_updater\rebuild_database_streaming.py --stages raw   # 금융위 원본만 재수집
-```
-
-- 중단돼도 같은 명령으로 재개 (페이지 체크포인트)
-- `preprocessed` 재구축은 companies/contacts를 초기화하므로 데이터가 있으면 기본 중단 — 의도적일 때만 `--allow-reset-crawler-data`
-- 전처리는 crno 그룹별 **필드 단위 최신 non-null 병합(coalesce)** + 정규화 컬럼(`*_norm`) 생성.
-  규칙은 `ax_db_updater/rebuild_database_streaming.py`의 `PREPROCESS_SELECT`·`PROFIT_SQL`이 유일한 정의처다
-  (연락처 정규화는 `payload/contact_quality.py`와 쌍을 이룬다)
-
-### 4-2. 사업자 상태만 증분 재확인 (주기 실행 권장)
-
-```powershell
-python ax_db_updater\rebuild_database_streaming.py --stages refresh --refresh-days 30
-```
-
-폐업 확정분은 재조회하지 않는다. 상태가 바뀌면 `crawl_targets` 뷰에 자동 반영.
-
-### 4-3. 재무정보
-
-```powershell
-python ax_db_updater\download_financial_info_csv.py               # 금융위 재무 3종 → CSV (~270만 행)
-python load_financial_postgres.py --apply                         # raw 적재 + yearly/latest 재생성
-```
-
----
-
-## 5. 유틸리티
-
-| 명령 | 용도 |
+| 그 밖의 명령 | 용도 |
 |---|---|
-| `python -m dashboard.facets --full` | 대시보드 필터 캐시(company_facets) 전체 재계산 |
-| `python cleanup_contacts.py` (`--apply`) | contacts 오염값 점검/삭제 (기본 dry-run) |
-| `python restore_local_database.py --apply` | 빈 DB에 스키마·권한 생성 (이후 `database/crawl_targets.sql`을 postgres 계정으로 적용) |
-| `python -m crawling.runner --no-status-filter` | 상태 필터 없이 preprocessed 전체 크롤 (특수한 경우만) |
+| `python -m dashboard.facets --full` | 필터 캐시 전체 다시 계산. **지역·업종 분류 규칙이 바뀐 버전으로 올린 뒤 한 번 실행** |
+| `python cleanup_contacts.py` | 저장된 연락처 가운데 규칙에 맞지 않는 값 보기 (`--apply`로 삭제) |
+| `python -m crawling.runner --help` | 레인 하나만 직접 실행할 때의 속도·대상 옵션 |
+| `python -m dashboard.static_export` | 서버 없이 볼 화면용 파일. **실제 연락처가 들어가므로 공개된 곳에 올리지 않는다** |
 
----
+## 6. 시험
 
-## 6. 폴더 구조
-
-**규칙: 루트에는 직접 실행하는 진입점 5개만, 엔진은 패키지 안에.**
-
-```
-pyxis/
-├─ dashboard_api.py            # ① 대시보드 서버 (:8000) — API + 정적 서빙 + 수집 실행
-├─ run_pipeline_from_db.py     # ② 수집 오케스트레이터 (대시보드 버튼이 실행)
-├─ load_financial_postgres.py  # ③ 재무 CSV → raw/yearly/latest 적재
-├─ cleanup_contacts.py         # ④ 연락처 품질 점검/정리
-├─ restore_local_database.py   # ⑤ DB 스키마·권한 생성 (복구용)
-│
-├─ crawling/                   # 크롤링 엔진
-│  ├─ runner.py                #   대상 조회 + 그룹 루프 + DB 적재 (python -m crawling.runner)
-│  ├─ worker.py                #   기업 1개 처리: 사람인 매칭 + 비즈노 + 홈페이지 크롤
-│  ├─ saramin_resolver.py / bizno_resolver.py   # 출처별 파서
-│  ├─ crawler.py / extractor.py / run_stage2.py # 홈페이지 랜딩 크롤·연락처 추출
-│  └─ build_llm_payload.py     #   출처 병합 → DB payload
-│
-├─ payload/                    # COMPANIES/CONTACTS 행 계층
-│  ├─ postgres_payload.py      #   행 생성 (crno·status 검증 포함)
-│  ├─ contact_quality.py       #   연락처 검증 게이트 (SQL norm 규칙과 쌍)
-│  └─ loader.py                #   PostgreSQL upsert 적재
-│
-├─ dashboard/                  # 대시보드 파생 데이터
-│  ├─ build_dashboard_data.py  #   지역/업종 판정 규칙 (유일한 정의처)
-│  └─ facets.py                #   필터 캐시 동기화 (python -m dashboard.facets)
-│
-├─ ax_db_updater/              # 원천 데이터 갱신
-│  ├─ rebuild_database_streaming.py   # raws·preprocessed·profit·status (+refresh)
-│  ├─ raws_json_maker.py              # 금융위 기업정보 API (https 필수)
-│  ├─ download_financial_info_csv.py  # 금융위 재무 API
-│  └─ modules/                        # DB 설정·국세청 상태조회
-│
-├─ database/                   # 스키마 SQL + crawl_targets 뷰 정의
-└─ dashboard_src/              # React 프런트 (npm run build → dist)
-   └─ src/
-      ├─ styles/               #   theme(색 토큰) · base(리셋) · components · animations
-      ├─ components/           #   화면 (ui/ = shadcn, home/ = 메인 화면)
-      └─ lib/                  #   데이터 소스·집계 상태
+```bash
+python -m unittest discover -s tests -t .
+cd dashboard_src && npm run build && npm run lint
 ```
 
-## 7. 이 폴더에 없는 것 (원본 `crawling_project`에만 있음)
+- 임시 PostgreSQL을 따로 띄웠다가 지운다. `ax_consult`에는 접속하지 않는다. `initdb`가 없으면 DB 시험만 건너뛴다.
+- 외부 사이트와 공공 API에는 접속하지 않는다. 직접 만든 HTML과 응답을 쓴다.
+- 수집 규칙을 일부러 바꿨다면 `UPDATE_GOLDEN=1 python -m unittest tests.test_crawl_golden`으로 기준을 다시 만들고 `git diff`로 달라진 점을 확인한다.
+- 화면이 받는 자료 형식을 바꿨다면 `python -m tests.demo_data`로 표본을 다시 만든다.
 
-- 실행 산출물: `data/pipeline_runs`, `data/pipeline_web_runs`, `outputs`, `backups`
-- 재생성 가능물: `.venv`, `node_modules`, 재무 CSV(`data/exports`), 레거시 정적 대시보드(`dashboard/index.html`, `data.js`)
-- 현행 미사용 코드: 잡코리아/인크루트/Perplexity 조회기와 CSV 폴백 체인,
-  CSV 전용 구식 파이프라인(`run_pipeline.py`, `run_llm_finalize.py`),
-  pandas 전처리 경로(`ax_db_updater/preprocess_pipeline.py` 계열), `ax_db_updater/legacy/`,
-  일회성 보수 도구(`backfill_companies_from_preprocessed.py`), 설계 문서(`docs/`), CSV 입력(`data/input`)
-- GitHub Pages 정적 배포 (2026-08-04 사용 중단 결정): `export_dashboard_static.py`,
-  `.github/` 워크플로, `static-data` 스냅샷
-- 구 파일명 대응: `run_saramin_parallel_from_db.py`→`crawling/runner.py`,
-  `run_saramin_parallel_test.py`+`run_saramin_only_pipeline.py`+`run.py`+`preprocessed_company_fallback.py`→`crawling/worker.py`,
-  `convert_saramin_run_to_postgres_payload.py`→`payload/postgres_payload.py`,
-  `load_postgres_payload.py`→`payload/loader.py`, `dashboard_facets.py`→`dashboard/facets.py`
-- git 이력(`.git`) — 필요하면 이 폴더에서 `git init`으로 새로 시작
+## 7. 폴더 구조
+
+```
+dashboard_api.py             대시보드 서버 (조회, 수집 실행·중지)
+run_pipeline_from_db.py      수집 전체 실행 (화면의 실행 버튼이 부르는 것)
+load_financial_postgres.py   재무 CSV → DB
+cleanup_contacts.py          연락처 점검·정리
+restore_local_database.py    DB·계정·테이블 만들기
+
+common/          설정과 DB 접속(config.py), 로그의 비밀값 가리기, 지역 이름표
+crawling/        연락처 수집
+  runner.py        대상을 나눠 처리하고 50개씩 저장
+  worker.py        기업 1개 처리 (아래 출처를 차례로 확인)
+  saramin.py  bizno.py  homepage.py  browser.py    출처별 읽기
+  contacts.py  merge.py    글에서 연락처 뽑기, 출처 합치기와 상태 판정
+  http_gate.py  targets.py  progress.py    요청 간격, 대상 고르기, 진행 기록
+payload/         연락처 규칙(contact_quality.py), DB 저장, 파일 사본
+dashboard/       조회(queries.py), 지역·업종 분류(classify.py), 필터 캐시(facets.py), 수집 켜고 끄기
+ax_db_updater/   기업 목록·영업 상태·재무 받기, 전처리 규칙(preprocess_sql.py)
+database/        테이블과 뷰
+dashboard_src/   화면 (React)
+tests/           시험
+```
+
+연락처 정규화 규칙은 두 곳에 있다. 수집한 값은 `payload/contact_quality.py`, 공공데이터 원문은
+`ax_db_updater/preprocess_sql.py`가 맡는다. 한쪽을 고치면 다른 쪽도 고친다. 시험이 둘을 대조한다.
