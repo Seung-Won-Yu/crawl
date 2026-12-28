@@ -20,16 +20,16 @@
     "031-012-3456"
    ],
    [
+    "phone_number",
+    "031-012-3400"
+   ],
+   [
     "fax_number",
     "031-012-3457"
    ],
    [
     "email",
     "sales@hanbit-precision.example"
-   ],
-   [
-    "phone_number",
-    "031-012-3400"
    ]
   ]
  },
@@ -316,6 +316,10 @@
   },
   "contacts": [
    [
+    "phone_number",
+    "055-012-1200"
+   ],
+   [
     "fax_number",
     "055-012-1201"
    ],
@@ -330,82 +334,28 @@
   "company": {
    "crno": "9999000000013",
    "owner": "김가온",
-   "industry": "음식점업",
-   "company_address": "강원 춘천시 없는로 7",
-   "business_description": "치킨 전문점",
+   "industry": null,
+   "company_address": "경기도 안산시 단원구 가상로 13",
+   "business_description": null,
    "homepage": null,
    "company_type": null,
-   "employee_count": "3명",
+   "employee_count": null,
    "revenue": null,
    "company_name": "미리내전자",
    "status": "failed"
   },
-  "contacts": [
-   [
-    "phone_number",
-    "033-012-1300"
-   ]
-  ]
+  "contacts": []
  },
  "saramin_http_403": {
-  "outcome": "processed",
-  "company": {
-   "crno": "9999000000014",
-   "owner": "류찬솔",
-   "industry": null,
-   "company_address": "서울특별시 마포구 가상로 14",
-   "business_description": null,
-   "homepage": null,
-   "company_type": null,
-   "employee_count": null,
-   "revenue": null,
-   "company_name": "여우비상사",
-   "status": "failed"
-  },
-  "contacts": [
-   [
-    "phone_number",
-    "02-0114-1400"
-   ]
-  ]
+  "outcome": "retry",
+  "reason": "사람인에서 요청을 거절함 (HTTP 403)"
  },
  "saramin_http_500": {
-  "outcome": "processed",
-  "company": {
-   "crno": "9999000000015",
-   "owner": "류찬솔",
-   "industry": null,
-   "company_address": "서울특별시 마포구 가상로 14",
-   "business_description": null,
-   "homepage": null,
-   "company_type": null,
-   "employee_count": null,
-   "revenue": null,
-   "company_name": "여우비상사",
-   "status": "failed"
-  },
-  "contacts": [
-   [
-    "phone_number",
-    "02-0114-1400"
-   ]
-  ]
+  "outcome": "retry",
+  "reason": "사람인 서버 오류 (HTTP 500)"
  },
  "saramin_network_error": {
-  "outcome": "processed",
-  "company": {
-   "crno": "9999000000016",
-   "owner": "배이든",
-   "industry": null,
-   "company_address": "경상북도 포항시 남구 가상로 16",
-   "business_description": null,
-   "homepage": null,
-   "company_type": null,
-   "employee_count": null,
-   "revenue": null,
-   "company_name": "이슬기계",
-   "status": "failed"
-  },
-  "contacts": []
+  "outcome": "retry",
+  "reason": "사람인 접속 실패 (ConnectTimeout)"
  }
 }

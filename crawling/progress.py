@@ -25,6 +25,7 @@ class Progress:
     statuses: Counter[str] = field(default_factory=Counter)
     reasons: Counter[str] = field(default_factory=Counter)
     recent: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=RECENT_LIMIT))
+    unavailable_in_a_row: int = 0  # 연달아 출처를 읽지 못한 기업 수 (파일에는 쓰지 않음)
 
     def record(self, company: str, status: str, reason: str) -> None:
         """status: success / check / failed (저장함) 또는 retry / error (저장하지 않음)."""

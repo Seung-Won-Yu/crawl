@@ -76,6 +76,9 @@ def _text(tag: Tag | None) -> str:
 
 # ── 같은 회사인지 판단 ──
 
+# 회사명이 절반 이상 겹치면 같은 이름으로 본다 ('한빛정밀' ↔ '한빛정밀공업')
+NAME_THRESHOLD = 0.5
+
 
 def _name_key(value: str) -> str:
     return re.sub(r"[^0-9A-Za-z가-힣]+", "", COMPANY_SUFFIX_RE.sub("", _space(value).lower()))
@@ -123,13 +126,23 @@ def choose_candidate(
     representative: str,
     address_threshold: float,
 ) -> Candidate | None:
-    same_people = [item for item in candidates if same_representative(representative, item.representative)]
-    if same_people:
-        return max(same_people, key=lambda item: name_score(name, item.name))
-    if not candidates:
-        return None
-    best = max(candidates, key=lambda item: address_similarity(address, item.address))
-    return best if address_similarity(address, best.address) >= address_threshold else None
+    """회사명·대표자·주소 가운데 둘 이상이 맞는 후보만 고른다.
+
+    대표자 이름 하나만 같은 다른 회사(동명이인)를 받아들이면 남의 연락처가 저장된다.
+    """
+
+    def evidence(item: Candidate) -> tuple[int, float, float]:
+        by_name = name_score(name, item.name)
+        by_address = address_similarity(address, item.address)
+        matches = (
+            by_name >= NAME_THRESHOLD,
+            same_representative(representative, item.representative),
+            by_address >= address_threshold,
+        )
+        return sum(matches), by_name, by_address
+
+    best = max(candidates, key=evidence, default=None)
+    return best if best is not None and evidence(best)[0] >= 2 else None
 
 
 # ── 화면 읽기 ──

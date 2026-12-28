@@ -15,6 +15,7 @@ from crawling import progress, runner
 from payload import backup
 from tests.support import db, pg
 from tests.support.crawl import fake_crawler
+from tests.support.fake_web import Page
 from tests.support.samples import Scenario, scenarios
 
 PREPROCESSED_COLUMNS = {
@@ -121,6 +122,38 @@ class RunTest(unittest.TestCase):
         self.assertEqual(state["saved"] + state["error"], len(self.items))
         self.assertGreater(state["error"], 0)
         self.assertIn("처리 중 오류 (ValueError)", state["reasons"])
+
+    def test_unreadable_source_is_not_saved_as_empty(self) -> None:
+        self.crawl()
+        before = self.rows("SELECT * FROM companies ORDER BY crno")
+        contacts = self.rows("SELECT crno, contact_type, contact_value FROM contacts ORDER BY 1, 2, 3")
+
+        blocked = {
+            url: Page(status=403, body="") if "saramin" in url else page
+            for item in self.items for url, page in item.pages.items()
+        }
+        code, state = self.crawl(pages=blocked)
+        self.assertEqual(code, 1, "계속 거절당하면 수집을 멈춘다")
+        self.assertEqual((state["done"], state["retry"], state["saved"]), (10, 10, 0))
+        self.assertEqual(state["reasons"], {"사람인에서 요청을 거절함 (HTTP 403)": 10})
+        self.assertEqual(self.rows("SELECT * FROM companies ORDER BY crno"), before)
+        self.assertEqual(
+            self.rows("SELECT crno, contact_type, contact_value FROM contacts ORDER BY 1, 2, 3"), contacts
+        )
+
+    def test_homepage_outage_keeps_earlier_contacts(self) -> None:
+        self.crawl()
+        success = "SELECT crno FROM companies WHERE status = 'SUCCESS' ORDER BY 1"
+        before = self.rows(success)
+        self.assertTrue(before)
+        sources_only = {
+            url: page
+            for item in self.items for url, page in item.pages.items()
+            if "saramin.co.kr" in url or "bizno.net" in url
+        }
+        code, _ = self.crawl(pages=sources_only)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.rows(success), before)
 
     def test_stop_keeps_finished_companies(self) -> None:
         real = progress.Progress.record

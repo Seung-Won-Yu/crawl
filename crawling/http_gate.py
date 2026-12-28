@@ -31,18 +31,22 @@ BLOCK_PAGE_MARKERS = ("captcha", "access denied", "unusual traffic")
 class SourceUnavailable(RuntimeError):
     """출처 사이트를 읽지 못했다. '회사가 없다'와 다르므로 나중에 다시 시도해야 한다."""
 
-    def __init__(self, reason: str, *, blocked: bool = False) -> None:
-        super().__init__(reason)
-        self.blocked = blocked
-
 
 class RequestGate:
     """요청 시작 시각 사이의 간격을 모든 스레드에 걸쳐 지킨다."""
 
-    def __init__(self, interval: float, jitter: float = 0.0, blocked_cooldown: float = 0.0) -> None:
+    def __init__(
+        self,
+        interval: float,
+        jitter: float = 0.0,
+        blocked_cooldown: float = 0.0,
+        failure_cooldown: float = 0.0,
+    ) -> None:
         self.interval = max(0.0, interval)
         self.jitter = max(0.0, jitter)
         self.blocked_cooldown = max(0.0, blocked_cooldown)
+        self.failure_cooldown = max(0.0, failure_cooldown)
+        self._stopped = threading.Event()
         self._lock = threading.Lock()
         self._next_request_at = 0.0
 
@@ -54,14 +58,17 @@ class RequestGate:
                 if wait_seconds <= 0:
                     self._next_request_at = now + self.interval + random.uniform(0.0, self.jitter)
                     return
-            time.sleep(wait_seconds)
+            if self._stopped.wait(wait_seconds):
+                raise SourceUnavailable("중지 요청을 받음")
 
-    def cool_down(self) -> None:
-        """차단 응답을 받았을 때 모든 스레드를 함께 쉬게 한다."""
+    def cool_down(self, seconds: float) -> None:
+        """거절당했거나 접속이 안 될 때 모든 스레드를 함께 쉬게 한다."""
         with self._lock:
-            self._next_request_at = max(
-                self._next_request_at, time.monotonic() + self.blocked_cooldown
-            )
+            self._next_request_at = max(self._next_request_at, time.monotonic() + seconds)
+
+    def stop(self) -> None:
+        """차례를 기다리던 스레드를 바로 깨워 끝낸다."""
+        self._stopped.set()
 
 
 @dataclass
@@ -91,12 +98,11 @@ class SourceClient:
             response = self._session().get(url, timeout=self.timeout)
         except requests.RequestException as exc:
             # 예외 문구에는 프록시 주소가 들어 있을 수 있어 종류만 남긴다.
+            self.gate.cool_down(self.gate.failure_cooldown)
             raise SourceUnavailable(f"{self.name} 접속 실패 ({type(exc).__name__})") from exc
         if response.status_code in BLOCKED_STATUS_CODES:
-            self.gate.cool_down()
-            raise SourceUnavailable(
-                f"{self.name}이(가) 요청을 거절함 (HTTP {response.status_code})", blocked=True
-            )
+            self.gate.cool_down(self.gate.blocked_cooldown)
+            raise SourceUnavailable(f"{self.name}에서 요청을 거절함 (HTTP {response.status_code})")
         if response.status_code >= 500:
             raise SourceUnavailable(f"{self.name} 서버 오류 (HTTP {response.status_code})")
         return response
@@ -105,5 +111,5 @@ class SourceClient:
         """200으로 온 차단 안내 화면. 기대한 내용이 없을 때만 부른다."""
         sample = response.text[:20000].casefold()
         if any(marker in sample for marker in BLOCK_PAGE_MARKERS):
-            self.gate.cool_down()
-            raise SourceUnavailable(f"{self.name}이(가) 차단 안내 화면을 보냄", blocked=True)
+            self.gate.cool_down(self.gate.blocked_cooldown)
+            raise SourceUnavailable(f"{self.name}에서 차단 안내 화면을 보냄")

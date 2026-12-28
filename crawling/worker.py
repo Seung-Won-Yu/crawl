@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import bizno, homepage, merge, saramin
-from .http_gate import SourceClient, SourceUnavailable
+from .http_gate import SourceClient
 from .saramin import SourceInfo
 
 
@@ -20,6 +20,7 @@ class CompanyResult:
     company: dict[str, Any]
     contacts: list[dict[str, str]]
     reason: str = ""
+    homepage_unreachable: bool = False
 
 
 @dataclass
@@ -37,29 +38,28 @@ class Crawler:
         self._lookups = ThreadPoolExecutor(self.lookup_threads, thread_name_prefix="bizno")
 
     def close(self) -> None:
+        for client in (self.saramin, self.bizno):
+            if client is not None:
+                client.gate.stop()
         self._lookups.shutdown(wait=True, cancel_futures=True)
 
     def _find_saramin(self, row: Mapping[str, Any]) -> SourceInfo | None:
-        try:
-            return saramin.find_company(
-                self.saramin,
-                name=row["company_name"],
-                address=row["registered_address"],
-                representative=row["representative"],
-                address_threshold=self.address_threshold,
-            )
-        except SourceUnavailable:
-            return None
+        return saramin.find_company(
+            self.saramin,
+            name=row["company_name"],
+            address=row["registered_address"],
+            representative=row["representative"],
+            address_threshold=self.address_threshold,
+        )
 
     def _find_bizno(self, row: Mapping[str, Any]) -> SourceInfo | None:
         if self.bizno is None:
             return None
-        try:
-            return bizno.find_company(self.bizno, row["business_registration_number"])
-        except SourceUnavailable:
-            return None
+        return bizno.find_company(self.bizno, row["business_registration_number"])
 
     def process(self, row: Mapping[str, Any]) -> CompanyResult:
+        """사람인·비즈노를 읽지 못하면 SourceUnavailable. '정보 없음'과 구별해야
+        다음 실행에서 다시 시도하고, 이미 저장된 값을 빈 값으로 덮지 않는다."""
         bizno_lookup: Future[SourceInfo | None] = self._lookups.submit(self._find_bizno, row)
         sources = merge.Sources(
             saramin=self._find_saramin(row) or SourceInfo(),
@@ -69,9 +69,10 @@ class Crawler:
             if address := homepage.normalize_homepage(source.homepage):
                 sources.homepage = homepage.collect(address, timeout=self.homepage_timeout)
                 break
-        company = merge.build_company_row(row, sources)
+        contacts = merge.build_contact_rows(row, sources)
+        company = merge.build_company_row(row, sources, contacts)
         return CompanyResult(
-            company, merge.build_contact_rows(row, sources), _reason(company, sources)
+            company, contacts, _reason(company, sources), sources.homepage.unreachable
         )
 
 

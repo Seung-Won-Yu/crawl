@@ -55,7 +55,8 @@ PHONE_RE = re.compile(
     r"(?<!\d)(?:(?:(?:\+?82[-.\s]?\(?0?\d{1,3}\)?|\(?0\d{1,3}\)?)[-.\s]?\d{3,4}[-.\s]?\d{4})"
     r"|1(?:5|6|8|9)\d{2}[-.\s]?\d{4})(?!\d)"
 )
-BUSINESS_NUMBER_RE = re.compile(r"(?<!\d)\d{3}[-\s]?\d{2}[-\s]?\d{5}(?!\d)")
+# 0으로 시작하는 사업자번호는 없으므로 '0310123456' 같은 붙여 쓴 전화번호는 여기 걸리지 않는다.
+BUSINESS_NUMBER_RE = re.compile(r"(?<!\d)[1-9]\d{2}[-\s]?\d{2}[-\s]?\d{5}(?!\d)")
 CORPORATE_NUMBER_RE = re.compile(r"(?<!\d)\d{6}[-\s]?\d{7}(?!\d)")
 DATE_LIKE_RE = re.compile(
     r"(?<!\d)(?:19|20)\d{2}[-./년\s]?\d{1,2}[-./월\s]?\d{1,2}일?(?!\d)"
@@ -90,10 +91,10 @@ NON_CONTACT_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 FAX_LABEL_RE = re.compile(r"fax|팩스|facsimile|\bF\.?\b", re.IGNORECASE)
-TEL_LABEL_RE = re.compile(r"tel|phone|전화|\bT\.?\b", re.IGNORECASE)
+TEL_LABEL_RE = re.compile(r"tel|phone|전화|대표번호|\bT\.?\b", re.IGNORECASE)
 # '팩스' 뒤에 이 말이 나오면 그다음 번호는 팩스가 아니다.
 NEW_ITEM_AFTER_FAX_RE = re.compile(
-    r"tel|phone|전화|대표전화|연락처|contact|ir\s*contact|금융정보|카드|공제|문의|고객센터|"
+    r"tel|phone|전화|대표전화|대표번호|연락처|contact|ir\s*contact|금융정보|카드|공제|문의|고객센터|"
     r"e-?mail|이메일|주소|국내영업|해외영업|A/S\s*관리|"
     r"[가-힣A-Za-z0-9 ]{1,24}(?:팀|부서|부|과|실|본부|센터)",
     re.IGNORECASE,

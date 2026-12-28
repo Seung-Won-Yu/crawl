@@ -104,6 +104,16 @@ def unknown_crnos(connection: Any, companies: list[dict[str, Any]]) -> list[str]
         return sorted(set(crnos) - {row[0] for row in cursor.fetchall()})
 
 
+def successful_crnos(connection: Any, crnos: list[str]) -> set[str]:
+    """이 가운데 이메일이나 SNS를 이미 확보해 둔 기업."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT crno::text FROM public.companies WHERE crno = ANY(%s) AND status = 'SUCCESS'",
+            (crnos,),
+        )
+        return {row[0] for row in cursor.fetchall()}
+
+
 def load_rows(
     connection: Any, companies: list[dict[str, Any]], contacts: list[dict[str, Any]]
 ) -> None:

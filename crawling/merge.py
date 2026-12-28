@@ -1,8 +1,9 @@
 """출처별로 읽은 정보를 저장할 행(companies 1개, contacts 여러 개)으로 합친다.
 
 - 회사 정보: 사람인 → 비즈노 → 금융위 원천값(preprocessed) 순으로 빈칸을 채운다.
-- 연락처: 홈페이지 → 사람인 → 비즈노 중 값이 있는 첫 출처를 쓰고, 원천 전화·팩스를 더한다.
-- 상태: success(이메일이나 SNS 있음) / check(홈페이지만 있음) / failed(둘 다 없음)
+- 연락처: 종류마다 홈페이지 → 사람인 → 비즈노 중 쓸 수 있는 값이 있는 첫 출처를 쓰고,
+  원천 전화·팩스를 더한다.
+- 상태: success(저장할 이메일이나 SNS가 있음) / check(홈페이지만 있음) / failed(둘 다 없음)
 """
 
 from __future__ import annotations
@@ -96,28 +97,30 @@ def build_contact_rows(row: Mapping[str, Any], sources: Sources) -> list[dict[st
         "email": found.emails,
         "sns": sources.homepage.sns,
     }
-    chosen: list[tuple[str, str]] = []
-    for contact_type, labels in CONTACT_LABELS.items():
-        values = (
-            from_homepage[contact_type]
-            or _values(sources.saramin.fields, labels)
-            or _values(sources.bizno.fields, labels)
-        )
-        chosen += [(contact_type, value) for value in values]
-    chosen += [("phone_number", row["phone_number"]), ("fax_number", row["fax_number"])]
+    raw = {"phone_number": row["phone_number"], "fax_number": row["fax_number"]}
+
+    def usable(contact_type: str, values: list[Any]) -> list[str]:
+        cleaned = (contact_quality.clean_contact_value(contact_type, value) for value in values)
+        return [value for value in cleaned if value]
 
     contacts: dict[tuple[str, str], str] = {}
-    for contact_type, value in chosen:
-        cleaned = contact_quality.clean_contact_value(contact_type, value)
-        if cleaned:
-            contacts.setdefault((contact_type, cleaned.casefold()), cleaned)
+    for contact_type, labels in CONTACT_LABELS.items():
+        values = (
+            usable(contact_type, from_homepage[contact_type])
+            or usable(contact_type, _values(sources.saramin.fields, labels))
+            or usable(contact_type, _values(sources.bizno.fields, labels))
+        ) + usable(contact_type, [raw.get(contact_type)])
+        for value in values:
+            contacts.setdefault((contact_type, value.casefold()), value)
     return [
         {"crno": row["crno"], "contact_type": contact_type, "contact_value": value}
         for (contact_type, _), value in contacts.items()
     ]
 
 
-def build_company_row(row: Mapping[str, Any], sources: Sources) -> dict[str, Any]:
+def build_company_row(
+    row: Mapping[str, Any], sources: Sources, contacts: list[dict[str, str]]
+) -> dict[str, Any]:
     raw = {
         "owner": row["representative"],
         "industry": row["source_industry"],
@@ -132,7 +135,7 @@ def build_company_row(row: Mapping[str, Any], sources: Sources) -> dict[str, Any
     company |= {column: _company_value(column, sources) or raw[column] or None for column in raw}
     company["homepage"] = sources.homepage.homepage or company["homepage"]
     company["company_name"] = row["company_name"]
-    if find_contacts(sources.homepage.texts).emails or sources.homepage.sns:
+    if any(item["contact_type"] in ("email", "sns") for item in contacts):
         company["status"] = "success"
     else:
         company["status"] = "check" if company["homepage"] else "failed"

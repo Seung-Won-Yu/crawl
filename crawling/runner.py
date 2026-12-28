@@ -20,7 +20,7 @@ from typing import Any
 from common.config import CRAWL_BACKUP_DIR, connect, env
 from payload import backup, loader
 
-from .http_gate import BROWSER_USER_AGENT, RequestGate, SourceClient
+from .http_gate import BROWSER_USER_AGENT, RequestGate, SourceClient, SourceUnavailable
 from .progress import Progress
 from .targets import FILTERED_SOURCE, UNFILTERED_SOURCE, Targets
 from .worker import CompanyResult, Crawler
@@ -28,6 +28,14 @@ from .worker import CompanyResult, Crawler
 # 프록시 주소에는 비밀번호가 들어 있다. 명령행 인자는 다른 프로그램에도 보여서 환경변수로 받는다.
 PROXY_ENV = "CRAWL_LANE_PROXY"
 EXIT_STOPPED = 130
+# 출처를 이만큼 연달아 읽지 못하면 수집을 멈춘다. 계속 두드려도 얻는 것이 없고
+# 상대 사이트에 부담만 준다.
+MAX_UNAVAILABLE_IN_A_ROW = 10
+CONNECTION_FAILURE_COOLDOWN = 30.0
+
+
+class SourceDown(Exception):
+    """출처를 계속 읽지 못해 수집을 멈춘다."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,9 +94,10 @@ def open_db() -> Any:
 
 
 def make_crawler(args: argparse.Namespace) -> Crawler:
-    gate = RequestGate(args.request_interval, args.request_jitter, args.blocked_cooldown)
+    cooldowns = (args.blocked_cooldown, CONNECTION_FAILURE_COOLDOWN)
+    gate = RequestGate(args.request_interval, args.request_jitter, *cooldowns)
     bizno_jitter = args.request_jitter if args.bizno_request_interval else 0.0
-    bizno_gate = RequestGate(args.bizno_request_interval, bizno_jitter, args.blocked_cooldown)
+    bizno_gate = RequestGate(args.bizno_request_interval, bizno_jitter, *cooldowns)
     return Crawler(
         # 프록시는 사람인 요청에만 쓴다. 비즈노와 기업 홈페이지는 직접 연결한다.
         saramin=SourceClient(
@@ -101,18 +110,24 @@ def make_crawler(args: argparse.Namespace) -> Crawler:
     )
 
 
-def save(results: list[CompanyResult], folder: Path) -> int:
-    """DB에 저장하고 파일 사본을 남긴다. 저장한 연락처 수를 돌려준다."""
+def save(results: list[CompanyResult], folder: Path) -> tuple[int, int]:
+    """DB에 저장하고 파일 사본을 남긴다. (저장한 기업 수, 연락처 수)를 돌려준다."""
     if not results:
-        return 0
-    companies = [result.company for result in results]
-    contacts = [row for result in results for row in result.contacts]
-    loader.validate_payloads(companies, contacts)
+        return 0, 0
     with open_db() as connection:
+        # 재수집 때 홈페이지가 잠깐 꺼져 있었다면 전에 얻은 연락처를 지우지 않는다
+        unreachable = [result.company["crno"] for result in results if result.homepage_unreachable]
+        kept = loader.successful_crnos(connection, unreachable)
+        results = [result for result in results if result.company["crno"] not in kept]
+        companies = [result.company for result in results]
+        contacts = [row for result in results for row in result.contacts]
+        loader.validate_payloads(companies, contacts)
         loader.load_rows(connection, companies, contacts)
+    if kept:
+        print(f"홈페이지에 접속할 수 없어 기존 값을 유지: {len(kept)}개", flush=True)
     for result in results:
         backup.write_company(folder, result.company, result.contacts)
-    return len(contacts)
+    return len(companies), len(contacts)
 
 
 def crawl_group(
@@ -131,22 +146,28 @@ def crawl_group(
             name = futures[future]["company_name"]
             try:
                 result = future.result()
+            except SourceUnavailable as exc:
+                status, reason = "retry", str(exc)
+                progress.unavailable_in_a_row += 1
             except Exception as exc:  # noqa: BLE001 — 기업 하나의 오류로 전체를 멈추지 않는다
                 status, reason = "error", f"처리 중 오류 ({type(exc).__name__})"
                 print(f"  {name}: {type(exc).__name__}: {exc}", flush=True)
             else:
                 status, reason = result.company["status"], result.reason
+                progress.unavailable_in_a_row = 0
                 finished.append(result)
             progress.record(name, status, reason)
             progress.write()
             print(f"[{progress.done}/{progress.total}] {status}: {name} {reason}".rstrip(), flush=True)
+            if progress.unavailable_in_a_row >= MAX_UNAVAILABLE_IN_A_ROW:
+                raise SourceDown(reason)
     finally:
-        # 중지 요청을 받아도 이미 끝난 기업은 저장하고 나간다
-        contacts = save(finished, folder)
-        progress.saved += len(finished)
+        # 도중에 멈춰도 이미 끝난 기업은 저장하고 나간다
+        companies, contacts = save(finished, folder)
+        progress.saved += companies
         progress.contacts += contacts
         progress.write()
-        print(f"저장: 기업 {len(finished)}개, 연락처 {contacts}개", flush=True)
+        print(f"저장: 기업 {companies}개, 연락처 {contacts}개", flush=True)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -181,13 +202,20 @@ def run(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("중지 요청을 받아 멈춥니다. 끝난 기업까지 저장했습니다.", flush=True)
         return EXIT_STOPPED
+    except SourceDown as exc:
+        print(
+            f"{MAX_UNAVAILABLE_IN_A_ROW}개 기업을 연달아 읽지 못해 멈춥니다: {exc}. "
+            "시간을 두고 다시 실행하세요. 읽지 못한 기업은 저장하지 않았습니다.",
+            flush=True,
+        )
+        return 1
     finally:
-        executor.shutdown(wait=True, cancel_futures=True)
         crawler.close()
+        executor.shutdown(wait=True, cancel_futures=True)
 
     print(
         f"완료: 처리 {progress.done:,} / 저장 {progress.saved:,} / 연락처 {progress.contacts:,} / "
-        f"오류 {progress.error:,}",
+        f"다음에 다시 {progress.retry:,} / 오류 {progress.error:,}",
         flush=True,
     )
     return 1 if progress.error and not progress.saved else 0

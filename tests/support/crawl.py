@@ -8,7 +8,7 @@ from unittest import mock
 
 from crawling import browser
 from crawling.contacts import find_contacts
-from crawling.http_gate import RequestGate, SourceClient
+from crawling.http_gate import RequestGate, SourceClient, SourceUnavailable
 from crawling.worker import Crawler
 
 from payload.contact_quality import clean_contact_value
@@ -34,7 +34,10 @@ def fake_crawler(pages: dict[str, Any]) -> Iterator[tuple[Crawler, FakeWeb]]:
 
 def run_company(scenario: Scenario) -> dict[str, Any]:
     with fake_crawler(scenario.pages) as (crawler, _):
-        result = crawler.process(scenario.row)
+        try:
+            result = crawler.process(scenario.row)
+        except SourceUnavailable as exc:
+            return {"outcome": "retry", "reason": str(exc)}
     company = dict(result.company)
     assert company.pop("update_at"), "수집 시각이 비어 있다"
     return {

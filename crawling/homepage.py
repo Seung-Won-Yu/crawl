@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -36,6 +37,7 @@ class HomepageResult:
     texts: list[str] = field(default_factory=list)
     sns: list[str] = field(default_factory=list)
     problem: str = ""  # 글을 읽지 못한 이유
+    unreachable: bool = False
 
 
 @dataclass
@@ -96,6 +98,13 @@ def normalize_homepage(raw: str | None) -> str:
     label = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
     if not re.fullmatch(rf"{label}(?:\.{label})+", host):
         return ""
+    if re.fullmatch(r"[\d.]+", host):
+        # 숫자 주소는 인터넷에 공개된 것만. 이 컴퓨터나 사내망 주소를 열지 않는다
+        try:
+            if not ipaddress.ip_address(host).is_global:
+                return ""
+        except ValueError:
+            return ""
     netloc = host if port is None else f"{host}:{port}"
     return urllib.parse.urlunparse(parsed._replace(scheme=parsed.scheme.lower(), netloc=netloc))
 
@@ -568,6 +577,7 @@ def collect(homepage: str, *, timeout: float) -> HomepageResult:
             landing = _with_browser(landing)
         if landing is None:
             result.problem = "홈페이지에 접속할 수 없음"
+            result.unreachable = True
             return result
         if _is_unusable(landing):
             result.problem = "홈페이지가 비어 있거나 운영하지 않음"
