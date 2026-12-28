@@ -326,7 +326,7 @@ class PipelineControlTest(unittest.TestCase):
         self.assertFalse(current["running"])
         self.assertEqual(self.saved(), 50)
         self.assertEqual(current["progress"]["saved"], 50)
-        self.assertEqual(left_behind(current["pid"]), [], "레인이 남아 있으면 안 된다")
+        self.assertEqual(left_behind(current), [], "레인이 남아 있으면 안 된다")
         with self.assertRaisesRegex(PipelineError, "돌고 있는 작업이 없습니다"):
             self.control.stop()
 

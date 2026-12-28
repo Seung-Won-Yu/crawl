@@ -310,7 +310,7 @@ class PrepareTest(EnvFileCase):
         self.control.stop("prepare")
         current = self.wait()
         self.assertEqual(current["phase"], "stopped")
-        self.assertEqual(left_behind(current["pid"]), [], "하위 프로그램이 남아 있으면 안 된다")
+        self.assertEqual(left_behind(current), [], "하위 프로그램이 남아 있으면 안 된다")
 
     def test_resume_skips_what_finished_recently(self) -> None:
         def ago(**delta: int) -> str:
