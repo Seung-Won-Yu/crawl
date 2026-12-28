@@ -126,6 +126,7 @@ def connect(
         connect_timeout=int(env_number("DB_CONNECT_TIMEOUT", 10)),
         sslmode=env("POSTGRES_SSLMODE", default="disable"),
         application_name=application_name,
+        options="-c timezone=Asia/Seoul",  # 수집 시각과 기준일을 한국 시간으로 읽고 쓴다
     )
     if readonly:
         connection.set_session(readonly=True, autocommit=True)

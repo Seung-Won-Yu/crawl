@@ -278,7 +278,6 @@ def stats(connection: Any) -> dict[str, Any]:
         )
         registry_date, financial_date = cursor.fetchone()
         return {
-            "generated_at": _iso(crawled_at),
             # 자료마다 기준 시점이 다르다: 수집 시각 / 기업 목록 정리일 / 가장 최근 재무 기준일
             "data_dates": {
                 "crawled": _iso(crawled_at),
