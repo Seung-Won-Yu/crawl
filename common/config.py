@@ -23,6 +23,8 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 RUN_ROOT = DATA_DIR / "pipeline_web_runs"
+# 수집 결과의 파일 사본 (폴더 이름은 처음 전체 수집 때 정한 것을 그대로 쓴다)
+CRAWL_BACKUP_DIR = DATA_DIR / "pipeline_runs" / "saramin_only_full_002" / "postgresql_payload"
 
 
 def load_env() -> None:

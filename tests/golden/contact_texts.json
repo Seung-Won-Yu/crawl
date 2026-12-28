@@ -68,7 +68,7 @@
    "0505-012-3456"
   ],
   "faxes": [
-   "030301234567"
+   "0303-0123-4567"
   ],
   "emails": []
  },
@@ -167,8 +167,6 @@
   "phones": [],
   "faxes": [],
   "emails": [
-   "logo@2x.png",
-   "banner@3x.jpg",
    "contact@sample-co.example"
   ]
  },

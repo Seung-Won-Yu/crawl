@@ -1,0 +1,156 @@
+"""수집기 한 레인을 시험용 DB와 가짜 웹 위에서 처음부터 끝까지 돌린다."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from crawling import progress, runner
+from payload import backup
+from tests.support import db, pg
+from tests.support.crawl import fake_crawler
+from tests.support.samples import Scenario, scenarios
+
+PREPROCESSED_COLUMNS = {
+    "crno": "crno",
+    "corpNm": "company_name",
+    "bzno": "business_registration_number",
+    "enpBsadr": "registered_address",
+    "enpHmpgUrl": "homepage",
+    "enpRprFnm": "representative",
+    "enpTlno": "phone_number",
+    "enpFxno": "fax_number",
+    "sicNm": "source_industry",
+    "enpMainBizNm": "source_business_overview",
+    "enpEmpeCnt": "source_employee_count",
+    "smenpYn": "source_small_company_yn",
+}
+
+
+def insert_companies(connection: Any, items: list[Scenario]) -> None:
+    names = ", ".join(f'"{name}"' for name in PREPROCESSED_COLUMNS)
+    holders = ", ".join(["%s"] * len(PREPROCESSED_COLUMNS))
+    with connection, connection.cursor() as cursor:
+        for item in items:
+            values = [item.row[key] or None for key in PREPROCESSED_COLUMNS.values()]
+            cursor.execute(f"INSERT INTO preprocessed ({names}) VALUES ({holders})", values)
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(os.environ, pg.environment()))
+        db.reset()
+        self.connection = db.connect_admin()
+        self.addCleanup(self.connection.close)
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.items = [item for item in scenarios() if not item.name.startswith("saramin_")]
+        insert_companies(self.connection, self.items)
+
+    def crawl(self, *options: str, pages: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        """(종료 코드, 진행 상황)."""
+        progress_file = self.folder / "progress.json"
+        argv = [
+            "runner", "--no-status-filter", "--group-pause", "0", "--group-size", "5",
+            "--payload-dir", str(self.folder / "backup"), "--progress-file", str(progress_file), *options,
+        ]
+        if pages is None:
+            pages = {url: page for item in self.items for url, page in item.pages.items()}
+        with fake_crawler(pages) as (crawler, _), mock.patch("sys.argv", argv):
+            with mock.patch.object(runner, "make_crawler", return_value=crawler):
+                with redirect_stdout(io.StringIO()):
+                    code = runner.run(runner.parse_args())
+        return code, json.loads(progress_file.read_text(encoding="utf-8"))
+
+    def rows(self, query: str) -> list[tuple[Any, ...]]:
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(query)
+            return cursor.fetchall()
+
+    def test_saves_every_company_and_resumes(self) -> None:
+        code, state = self.crawl("--limit", "7")
+        self.assertEqual((code, state["total"], state["saved"]), (0, 7, 7))
+        self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(7,)])
+
+        code, state = self.crawl("--skip-existing")
+        self.assertEqual((code, state["total"]), (0, len(self.items) - 7))
+        self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(len(self.items),)])
+        self.assertEqual(
+            self.rows("SELECT contact_value FROM contacts WHERE crno='9999000000001' AND contact_type='email'"),
+            [("sales@hanbit-precision.example",)],
+        )
+        self.assertTrue(state["reasons"], "연락처를 얻지 못한 이유가 남아야 한다")
+
+    def test_shards_do_not_overlap(self) -> None:
+        totals = []
+        for index in range(3):
+            _, state = self.crawl("--shard-count", "3", "--shard-index", str(index))
+            totals.append(state["saved"])
+        self.assertEqual(sum(totals), len(self.items))
+        self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(len(self.items),)])
+
+    def test_backup_restores_same_rows(self) -> None:
+        self.crawl()
+        before = self.rows("SELECT * FROM companies ORDER BY crno")
+        contacts = "SELECT crno, contact_type, contact_value FROM contacts ORDER BY 1, 2, 3"
+        contacts_before = self.rows(contacts)
+        companies, contact_rows = backup.read_all(self.folder / "backup")
+        self.rows("DELETE FROM contacts RETURNING 1")
+        self.rows("DELETE FROM companies RETURNING 1")
+        with runner.open_db() as connection:
+            runner.loader.load_rows(connection, companies, contact_rows)
+        self.assertEqual(self.rows("SELECT * FROM companies ORDER BY crno"), before)
+        self.assertEqual(self.rows(contacts), contacts_before)
+
+    def test_one_broken_company_does_not_stop_the_run(self) -> None:
+        real = runner.Crawler.process
+
+        def process(crawler: Any, row: dict[str, str]) -> Any:
+            if row["crno"].endswith("3"):
+                raise ValueError("표본 오류")
+            return real(crawler, row)
+
+        with mock.patch.object(runner.Crawler, "process", process):
+            code, state = self.crawl()
+        self.assertEqual(code, 0)
+        self.assertEqual(state["saved"] + state["error"], len(self.items))
+        self.assertGreater(state["error"], 0)
+        self.assertIn("처리 중 오류 (ValueError)", state["reasons"])
+
+    def test_stop_keeps_finished_companies(self) -> None:
+        real = progress.Progress.record
+
+        def stop_after_three(self_: progress.Progress, *args: str) -> None:
+            real(self_, *args)
+            if self_.done == 3:
+                raise KeyboardInterrupt
+
+        with mock.patch.object(progress.Progress, "record", stop_after_three):
+            code, state = self.crawl()
+        self.assertEqual((code, state["saved"]), (runner.EXIT_STOPPED, 3))
+        self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(3,)])
+
+
+class ProgressTest(unittest.TestCase):
+    def test_lanes_are_added_up(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            files = [Path(directory) / f"{index}.json" for index in range(3)]
+            self.assertIsNone(progress.combine(files))
+            for path, status in zip(files, ("success", "failed")):
+                item = progress.Progress(path, total=10, saved=1)
+                item.record("표본", status, "" if status == "success" else "이유")
+                item.write()
+            combined = progress.combine(files)
+        assert combined is not None
+        self.assertEqual((combined["total"], combined["done"], combined["saved"]), (20, 2, 2))
+        self.assertEqual(combined["statuses"], {"success": 1, "failed": 1})
+        self.assertEqual(combined["reasons"], {"이유": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

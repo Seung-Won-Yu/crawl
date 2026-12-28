@@ -15,9 +15,8 @@ from pathlib import Path
 from psycopg2 import sql
 
 from common import config
-from payload import loader as load_postgres_payload
+from payload import backup, loader
 
-DEFAULT_RUN_DIR = config.DATA_DIR / "pipeline_runs" / "saramin_only_full_002"
 SCHEMA_DIR = config.PROJECT_ROOT / "database"
 # 앞의 파일이 만든 테이블을 뒤의 파일이 쓰므로 순서를 지킨다.
 SCHEMA_FILES = (
@@ -29,11 +28,11 @@ SCHEMA_FILES = (
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--database", default=config.database_name())
-    parser.add_argument("--batch-size", type=int, default=500)
-    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--apply", action="store_true", help="실제로 만든다 (없으면 계획만 출력)")
     parser.add_argument(
         "--reset-passwords",
         action="store_true",
@@ -42,11 +41,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--load-crawler-payload",
         action="store_true",
-        help=(
-            "Load companies/contacts only after the real preprocessed table has "
-            "already been populated with every referenced crno."
-        ),
+        help="수집 결과 사본도 DB에 넣는다. 원천 데이터(preprocessed)가 채워져 있어야 한다.",
     )
+    parser.add_argument("--payload-dir", type=Path, default=config.CRAWL_BACKUP_DIR, help="수집 결과 사본 폴더")
     return parser.parse_args()
 
 
@@ -153,16 +150,11 @@ def verify_counts(connection) -> dict[str, int]:
 
 def main() -> int:
     args = parse_args()
-    if args.batch_size <= 0:
-        raise SystemExit("--batch-size must be greater than 0")
-
     company_rows: list[dict] = []
     contact_rows: list[dict] = []
     if args.load_crawler_payload:
-        payload_dir = args.run_dir.resolve() / "postgresql_payload"
-        company_rows = load_postgres_payload.read_jsonl(payload_dir / "companies.jsonl")
-        contact_rows = load_postgres_payload.read_jsonl(payload_dir / "contacts.jsonl")
-        load_postgres_payload.validate_payloads(company_rows, contact_rows)
+        company_rows, contact_rows = backup.read_all(args.payload_dir)
+        loader.validate_payloads(company_rows, contact_rows)
         print(
             f"validated crawler payload: companies={len(company_rows)} "
             f"contacts={len(contact_rows)}"
@@ -184,13 +176,15 @@ def main() -> int:
     if args.load_crawler_payload:
         crawler_connection = connect(args.database, "crawler")
         try:
-            load_postgres_payload.validate_schema(crawler_connection, "public")
-            load_postgres_payload.validate_crno_references(
-                crawler_connection, "public", company_rows
-            )
-            load_postgres_payload.load_rows(
-                crawler_connection, "public", company_rows, contact_rows, args.batch_size
-            )
+            loader.validate_schema(crawler_connection)
+            unknown = loader.unknown_crnos(crawler_connection, company_rows)
+            if unknown:
+                raise SystemExit(
+                    f"preprocessed에 없는 기업 {len(unknown)}개의 수집 결과는 저장할 수 없습니다. "
+                    "ax_db_updater/rebuild_database_streaming.py로 원천 데이터를 먼저 채우세요. "
+                    f"(예: {', '.join(unknown[:5])})"
+                )
+            loader.load_rows(crawler_connection, company_rows, contact_rows)
         finally:
             crawler_connection.close()
 
