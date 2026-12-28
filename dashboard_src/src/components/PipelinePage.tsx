@@ -216,6 +216,11 @@ export function PipelinePage() {
             title="수집 상태"
             right={current ? <PhaseBadge phase={current.phase} /> : undefined}
           >
+            {loadError && status && (
+              <p className="mb-3 rounded-lg border border-dashed px-3 py-2 text-[12.5px]" role="alert">
+                서버와 연결이 끊겨 아래는 마지막으로 받은 상태입니다. {loadError}
+              </p>
+            )}
             {loadError && !status ? (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
                 {isStatic ? "서버 없이 연 화면이라 실행 상태가 없습니다." : loadError}

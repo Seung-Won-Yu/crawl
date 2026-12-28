@@ -204,6 +204,11 @@ class PipelineAccessTest(unittest.TestCase):
         self.assertEqual((status["can_control"], status["current"]["log_tail"]), (True, "로그"))
         self.pipeline.start.assert_called_with(limit=None, skip_existing=True, dry_run=False)
 
+    def test_local_page_through_the_dev_server_is_allowed(self) -> None:
+        for peer in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            headers = {"x-forwarded-for": peer, "x-forwarded-host": "localhost:5173", "x-forwarded-proto": "http"}
+            self.assertEqual(client(**headers).post("/api/pipeline/stop").status_code, 200, peer)
+
     def test_others_are_refused(self) -> None:
         cases = {
             "다른 웹사이트": client(origin="https://evil.example"),
@@ -211,6 +216,10 @@ class PipelineAccessTest(unittest.TestCase):
             "다른 주소로 접속": client(host="pyxis.example"),
             "사내망의 다른 컴퓨터": client("192.168.0.20", host="192.168.0.10:8000"),
             "터널": client(**{"x-forwarded-for": "203.0.113.5"}),
+            "개발 서버를 거친 다른 컴퓨터": client(**{"x-forwarded-for": "::ffff:192.168.0.20"}),
+            "여러 번 거친 다른 컴퓨터": client(**{"x-forwarded-for": "203.0.113.5, 127.0.0.1"}),
+            "다른 주소로 연 개발 서버": client(**{"x-forwarded-for": "127.0.0.1", "x-forwarded-host": "pyxis.example"}),
+            "원래 주소를 넘기지 않은 중계": client(**{"x-forwarded-proto": "https"}),
         }
         for name, outsider in cases.items():
             with self.subTest(name):

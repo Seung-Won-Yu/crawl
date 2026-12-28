@@ -5,7 +5,10 @@ import { defineConfig, type Plugin } from "vite";
 const basePath = process.env.VITE_BASE_PATH || "/";
 const normalizedBasePath = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-const apiProxy = { "/api": process.env.PYXIS_API_URL || "http://127.0.0.1:8000" };
+// xfwd: 다른 컴퓨터에서 온 요청인지 서버가 알 수 있게 원래 주소를 함께 넘긴다
+const apiProxy = {
+  "/api": { target: process.env.PYXIS_API_URL || "http://127.0.0.1:8000", xfwd: true },
+};
 
 // Pretendard 웹폰트와 파비콘을 넣는다
 function pretendardFont(): Plugin {

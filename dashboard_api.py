@@ -187,19 +187,28 @@ def health() -> dict[str, Any]:
 # 로그인이 없는 서버라서 실행·중지와 로그 보기는 이 컴퓨터의 브라우저에만 연다.
 # 외부에 공유한 주소(터널·사내망)나 다른 웹사이트가 몰래 보낸 요청은 거절한다.
 
-TUNNEL_HEADERS = (
-    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
-    "ngrok-trace-id", "cf-ray", "cf-connecting-ip",
-)
+TUNNEL_HEADERS = ("forwarded", "ngrok-trace-id", "cf-ray", "cf-connecting-ip")
 
 
 def is_this_computer(host: str | None) -> bool:
     if host == "localhost":
         return True
     try:
-        return ipaddress.ip_address(host or "").is_loopback
+        address = ipaddress.ip_address(host or "")
     except ValueError:
         return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback  # ::ffff:127.0.0.1도
+
+
+def forwarded_from_elsewhere(request: Request) -> bool:
+    """중간에 거쳐 온 요청이 다른 컴퓨터에서 시작됐는지. 개발 서버(npm run dev)도 중간에 선다."""
+    if any(header in request.headers for header in TUNNEL_HEADERS):
+        return True
+    clients = [item.strip() for item in ",".join(request.headers.getlist("x-forwarded-for")).split(",")]
+    hosts = [urlsplit(f"//{host.strip()}").hostname for host in request.headers.getlist("x-forwarded-host")]
+    if clients == [""]:  # 거쳐 왔다면서 어디서 왔는지 말하지 않는다
+        return bool(hosts) or "x-forwarded-proto" in request.headers
+    return not all(map(is_this_computer, [*clients, *hosts]))
 
 
 def can_control_pipeline(request: Request) -> bool:
@@ -211,7 +220,7 @@ def can_control_pipeline(request: Request) -> bool:
         and is_this_computer(request.client.host)
         and is_this_computer(urlsplit(f"//{request.headers.get('host', '')}").hostname)
         and (origin is None or is_this_computer(urlsplit(origin).hostname))
-        and not any(header in request.headers for header in TUNNEL_HEADERS)
+        and not forwarded_from_elsewhere(request)
     )
 
 
