@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { UNKNOWN, formatNumber, regionAgg, regionIndustryAgg, totalCompanies } from "@/lib/companies";
+import { regionIndustryAgg, stats } from "@/lib/companies";
+import { formatNumber, UNKNOWN } from "@/lib/format";
 
 /* ---------------------------------------------------------------------------
  * 지역 분포 미니 지도 — 시도 경계가 있는 단순화 대한민국 지도.
@@ -184,9 +185,9 @@ export function RegionMap({ onSelect }: RegionMapProps) {
      (active는 우측 목록 호버로도 바뀌므로 카드 트리거로 쓰면 목록 호버에도 카드가 뜬다) */
   const [mapHover, setMapHover] = useState<string | null>(null);
 
-  const counts = useMemo(() => new Map(regionAgg.map((row) => [row.key, row.count])), []);
+  const counts = useMemo(() => new Map(stats.region.map((row) => [row.key, row.count])), []);
   const maxLog = useMemo(
-    () => Math.log1p(Math.max(1, ...regionAgg.map((row) => row.count))),
+    () => Math.log1p(Math.max(1, ...stats.region.map((row) => row.count))),
     [],
   );
   const countOf = (key: string) => counts.get(key) ?? 0;
@@ -194,7 +195,7 @@ export function RegionMap({ onSelect }: RegionMapProps) {
 
   /* 지도에 없는 집계 키(광주·전남 통합, 미확인 등)는 칩으로 노출 */
   const unmatched = useMemo(
-    () => regionAgg.filter((row) => row.count > 0 && !ENTITY_LABEL.has(row.key)),
+    () => stats.region.filter((row) => row.count > 0 && !ENTITY_LABEL.has(row.key)),
     [],
   );
   const presentCount = useMemo(
@@ -203,7 +204,7 @@ export function RegionMap({ onSelect }: RegionMapProps) {
   );
   const missing = ENTITY_LABEL.size - presentCount;
   const topRows = useMemo(
-    () => [...regionAgg].sort((a, b) => b.count - a.count).slice(0, 4),
+    () => [...stats.region].sort((a, b) => b.count - a.count).slice(0, 4),
     [],
   );
 
@@ -543,7 +544,7 @@ export function RegionMap({ onSelect }: RegionMapProps) {
                   {formatNumber(countOf(active))}
                 </b>
                 <span className="text-[14px] font-semibold tabular-nums text-primary">
-                  {totalCompanies > 0 ? ((countOf(active) / totalCompanies) * 100).toFixed(1) : "0.0"}%
+                  {stats.total > 0 ? ((countOf(active) / stats.total) * 100).toFixed(1) : "0.0"}%
                 </span>
               </>
             ) : (
@@ -593,7 +594,7 @@ export function RegionMap({ onSelect }: RegionMapProps) {
               <span className="min-w-0 flex-1 truncate text-[14.5px]">{labelOf(row.key)}</span>
               <b className="text-[14.5px] font-semibold tabular-nums">{formatNumber(row.count)}</b>
               <span className="w-[48px] text-right text-[12.5px] tabular-nums text-muted-foreground">
-                {((row.count / totalCompanies) * 100).toFixed(1)}%
+                {((row.count / stats.total) * 100).toFixed(1)}%
               </span>
             </button>
           ))}

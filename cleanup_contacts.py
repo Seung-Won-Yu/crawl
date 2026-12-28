@@ -12,25 +12,21 @@ the database. Pass --apply to execute.
 
 usage:
   python cleanup_contacts.py                # dry-run report
-  python cleanup_contacts.py --apply        # execute deletes + normalizations
+  python cleanup_contacts.py --apply        # execute deletes
+  python cleanup_contacts.py --apply --normalize  # execute deletes + normalizations
   python cleanup_contacts.py --types email  # restrict to one contact_type
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
 from collections import Counter, defaultdict
-from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROJECT_ROOT / "ax_db_updater"))
-
-import psycopg2
 from psycopg2.extras import execute_values
 
+from common import config
+from dashboard import facets
 from payload import contact_quality
-from modules.db_config import DB_CONFIG
 
 ALL_TYPES = ("phone_number", "fax_number", "email", "sns")
 
@@ -60,7 +56,7 @@ def main() -> int:
     if invalid:
         raise SystemExit(f"unknown contact types: {sorted(invalid)}")
 
-    connection = psycopg2.connect(**DB_CONFIG)
+    connection = config.connect("uploader", application_name="cleanup_contacts")
     try:
         with connection.cursor(name="contacts_scan") as cursor:
             cursor.itersize = 50_000
@@ -136,6 +132,8 @@ def main() -> int:
                 normalized = len(updates)
         connection.commit()
         print(f"applied: deleted={len(delete_ids):,} normalized={normalized:,}")
+        changed = facets.refresh_columns(facets.REFRESH_CONTACTS_SQL)
+        print(f"dashboard list updated: {changed:,}")
         return 0
     except Exception:
         connection.rollback()

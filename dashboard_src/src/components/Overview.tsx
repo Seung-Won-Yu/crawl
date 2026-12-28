@@ -22,18 +22,11 @@ import { cn } from "@/lib/utils";
 import {
   type AggRow,
   type Filters,
-  UNKNOWN,
-  checkCount,
   districtAgg,
-  flagCounts,
-  formatNumber,
-  formatShare,
-  industryAgg,
-  regionAgg,
-  scaleAgg,
-  supportsSubregionFilter,
-  totalCompanies,
+  districtNames,
+  stats,
 } from "@/lib/companies";
+import { formatNumber, formatShare, UNKNOWN } from "@/lib/format";
 import { BarList, MeterList, type BarDatum, type MeterDatum } from "@/components/charts";
 
 type OverviewProps = {
@@ -201,7 +194,7 @@ function RegionCard({ goToList }: OverviewProps) {
   );
 
   const openDrill = (region: string) => {
-    if (supportsSubregionFilter(region)) {
+    if (districtNames(region).length > 0) {
       setDrillRegion(region);
       setExpanded(false);
     } else {
@@ -214,7 +207,7 @@ function RegionCard({ goToList }: OverviewProps) {
     setExpanded(false);
   };
 
-  const rows: AggRow[] = drillRegion ? drillRows : regionAgg;
+  const rows: AggRow[] = drillRegion ? drillRows : stats.region;
   const { shown, folded } = foldRows(rows, drillRegion ? 10 : 8, expanded);
   const foldedSum = folded.reduce((sum, row) => sum + row.count, 0);
 
@@ -270,7 +263,7 @@ function RegionCard({ goToList }: OverviewProps) {
         <BarList
           key={drillRegion ?? "__all"}
           data={data}
-          total={drillRegion ? drillTotal : totalCompanies}
+          total={drillRegion ? drillTotal : stats.total}
         />
         <FoldToggle
           foldedCount={folded.length}
@@ -299,7 +292,7 @@ function RegionCard({ goToList }: OverviewProps) {
 
 function IndustryCard({ goToList }: OverviewProps) {
   const [expanded, setExpanded] = useState(false);
-  const { shown, folded } = foldRows(industryAgg, 10, expanded);
+  const { shown, folded } = foldRows(stats.industry, 10, expanded);
   const foldedSum = folded.reduce((sum, row) => sum + row.count, 0);
 
   const data: BarDatum[] = shown.map((row) => ({
@@ -325,7 +318,7 @@ function IndustryCard({ goToList }: OverviewProps) {
         </div>
       </CardHeader>
       <CardContent className="pb-4">
-        <BarList data={data} total={totalCompanies} color="var(--viz-aqua)" />
+        <BarList data={data} total={stats.total} color="var(--viz-aqua)" />
         <FoldToggle
           foldedCount={folded.length}
           foldedSum={foldedSum}
@@ -341,7 +334,7 @@ function IndustryCard({ goToList }: OverviewProps) {
 /* ---------------- scale card ---------------- */
 
 function ScaleCard({ goToList }: OverviewProps) {
-  const data: BarDatum[] = scaleAgg.map((row) => ({
+  const data: BarDatum[] = stats.scale.map((row) => ({
     key: row.key,
     label: row.key,
     count: row.count,
@@ -363,7 +356,7 @@ function ScaleCard({ goToList }: OverviewProps) {
         </div>
       </CardHeader>
       <CardContent className="pb-4">
-        <BarList data={data} total={totalCompanies} color="var(--viz-orange)" />
+        <BarList data={data} total={stats.total} color="var(--viz-orange)" />
       </CardContent>
     </ChartCard>
   );
@@ -383,11 +376,11 @@ const coverageHues: Record<string, { color: string; track: string }> = {
 function CoverageCard() {
   const iconClass = "h-3.5 w-3.5 shrink-0";
   const rows = [
-    { key: "phone", label: "전화", icon: <Phone className={iconClass} aria-hidden="true" />, count: flagCounts.has_phone },
-    { key: "fax", label: "팩스", icon: <Printer className={iconClass} aria-hidden="true" />, count: flagCounts.has_fax },
-    { key: "homepage", label: "홈페이지", icon: <Globe className={iconClass} aria-hidden="true" />, count: flagCounts.has_homepage },
-    { key: "email", label: "이메일", icon: <Mail className={iconClass} aria-hidden="true" />, count: flagCounts.has_email },
-    { key: "sns", label: "SNS", icon: <Share2 className={iconClass} aria-hidden="true" />, count: flagCounts.has_sns },
+    { key: "phone", label: "전화", icon: <Phone className={iconClass} aria-hidden="true" />, count: stats.flags.has_phone },
+    { key: "fax", label: "팩스", icon: <Printer className={iconClass} aria-hidden="true" />, count: stats.flags.has_fax },
+    { key: "homepage", label: "홈페이지", icon: <Globe className={iconClass} aria-hidden="true" />, count: stats.flags.has_homepage },
+    { key: "email", label: "이메일", icon: <Mail className={iconClass} aria-hidden="true" />, count: stats.flags.has_email },
+    { key: "sns", label: "SNS", icon: <Share2 className={iconClass} aria-hidden="true" />, count: stats.flags.has_sns },
   ];
 
   const data: MeterDatum[] = rows.map((row) => {
@@ -418,7 +411,7 @@ function CoverageCard() {
         </div>
       </CardHeader>
       <CardContent className="pb-5">
-        <MeterList data={data} total={totalCompanies} />
+        <MeterList data={data} total={stats.total} />
       </CardContent>
     </ChartCard>
   );
@@ -432,30 +425,30 @@ export function Overview({ goToList }: OverviewProps) {
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="요약 지표">
         <StatTile
           label="전체 기업"
-          value={totalCompanies}
-          sub={`${formatNumber(regionAgg.length)}개 지역 · ${formatNumber(industryAgg.length)}개 업종`}
+          value={stats.total}
+          sub={`${formatNumber(stats.region.length)}개 지역 · ${formatNumber(stats.industry.length)}개 업종`}
           tone="blue"
           icon={<Building2 className="h-[18px] w-[18px]" />}
         />
         <StatTile
           label="확인 필요"
-          value={checkCount}
-          sub={`전체의 ${formatShare(checkCount, totalCompanies)}`}
+          value={stats.check_count}
+          sub={`전체의 ${formatShare(stats.check_count, stats.total)}`}
           tone="warning"
           icon={<AlertTriangle className="h-[18px] w-[18px]" />}
           onClick={() => goToList({ status: ["check"] })}
         />
         <StatTile
           label="홈페이지 보유"
-          value={flagCounts.has_homepage}
-          sub={`전체의 ${formatShare(flagCounts.has_homepage, totalCompanies)}`}
+          value={stats.flags.has_homepage}
+          sub={`전체의 ${formatShare(stats.flags.has_homepage, stats.total)}`}
           tone="aqua"
           icon={<Globe className="h-[18px] w-[18px]" />}
         />
         <StatTile
           label="이메일 · SNS 보유"
-          value={flagCounts.has_email_or_sns}
-          sub={`전체의 ${formatShare(flagCounts.has_email_or_sns, totalCompanies)}`}
+          value={stats.flags.has_email_or_sns}
+          sub={`전체의 ${formatShare(stats.flags.has_email_or_sns, stats.total)}`}
           tone="violet"
           icon={<AtSign className="h-[18px] w-[18px]" />}
           onClick={() => goToList({ contact: ["has"] })}

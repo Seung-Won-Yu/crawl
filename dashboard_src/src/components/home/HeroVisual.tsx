@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { heroVideoUrl } from "@/lib/data-source";
+import { publicUrl } from "@/lib/data-source";
 
 /* ---------------------------------------------------------------------------
  * 히어로 배경 비주얼.
@@ -53,11 +53,11 @@ export function HeroVisual() {
           muted
           playsInline
           preload="auto"
-          poster={heroVideoUrl(HERO_POSTER)}
+          poster={publicUrl(`hero/${HERO_POSTER}`)}
           /* 파일을 못 받으면(단일 파일 번들 등) 정적 성좌로 내려간다 */
           onError={() => setUseVideo(false)}
         >
-          <source src={heroVideoUrl(HERO_MP4)} type="video/mp4" />
+          <source src={publicUrl(`hero/${HERO_MP4}`)} type="video/mp4" />
         </video>
       )}
       {/* 폴백은 '영상을 아예 쓰지 않을 때'만 그린다.

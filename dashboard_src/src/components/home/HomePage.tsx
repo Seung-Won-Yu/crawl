@@ -15,17 +15,8 @@ import { HeroVisual } from "@/components/home/HeroVisual";
 import { RegionMap } from "@/components/home/RegionMap";
 import { FeatureFlow, type FlowStep } from "@/components/home/FeatureFlow";
 import { FinancePreview } from "@/components/home/FeaturePreviews";
-import {
-  type Filters,
-  contactableCount,
-  dashboardData,
-  flagCounts,
-  formatNumber,
-  industryAgg,
-  regionAgg,
-  totalCompanies,
-  withFinancialsCount,
-} from "@/lib/companies";
+import { type Filters, stats } from "@/lib/companies";
+import { formatDate, formatNumber } from "@/lib/format";
 
 /* ---------------------------------------------------------------------------
  * 메인 화면 — B2B 기업 데이터 플랫폼 랜딩.
@@ -37,19 +28,6 @@ type HomePageProps = {
   goToList: (patch: Partial<Filters>) => void;
   goTo: (view: string) => void;
 };
-
-/** 크롤링 대상(crawl_targets 뷰: 계속사업자·영리) 기업 수 — 히어로 카피에 사용.
- *  상태 refresh 후 수치가 달라지면 여기만 갱신한다 (2026-08-03: 375,285). */
-const SOURCE_UNIVERSE = 375285;
-
-function formatGeneratedAt(value?: string) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
-}
 
 /** 스크롤 진입 시 0 → 값 카운트업.
  *  감속 모션이면 즉시 표시하고, rAF가 멈춘 환경(백그라운드 탭·절전)에서도
@@ -166,7 +144,7 @@ function RatioBar({
   return (
     <span ref={ref} className={`block overflow-hidden rounded-full ${wrapperClassName}`}>
       <span
-        className="block h-full rounded-full transition-[width] duration-[900ms] [transition-timing-function:var(--ease-out-strong)] motion-reduce:transition-none"
+        className="block h-full rounded-full transition-[width] [transition-duration:900ms] [transition-timing-function:var(--ease-out-strong)] motion-reduce:transition-none"
         style={{
           backgroundColor: color,
           width: revealed ? `${Math.max(ratio * 100, ratio > 0 ? 1.5 : 0)}%` : "0%",
@@ -179,40 +157,36 @@ function RatioBar({
 }
 
 export function HomePage({ goToList, goTo }: HomePageProps) {
-  const generatedAt = formatGeneratedAt(dashboardData.generated_at);
-
-  // 집계는 서버(/api/stats)에서 계산해 둔 값을 쓴다 — 전체 목록을 받지 않기 때문.
-  const contactable = contactableCount;
-  const withFinancials = withFinancialsCount;
+  const generatedAt = formatDate(stats.data_dates.crawled);
 
   /* 각 항목이 전체 수집 기업 대비 몇 %인지 함께 보여준다 (share=null이면 막대 대신 기준선) */
-  const stats = [
+  const statCards = [
     {
       label: "수집 기업",
-      value: totalCompanies,
-      note: `${regionAgg.length}개 지역 · ${industryAgg.length}개 업종`,
+      value: stats.total,
+      note: `${stats.region.length}개 지역 · ${stats.industry.length}개 업종`,
       share: null,
       color: "#60a5fa",
     },
     {
       label: "연락 가능 기업",
-      value: contactable,
+      value: stats.contactable,
       note: "전화 · 이메일 · SNS 중 1개 이상",
-      share: totalCompanies > 0 ? contactable / totalCompanies : 0,
+      share: stats.total > 0 ? stats.contactable / stats.total : 0,
       color: "#22c9b1",
     },
     {
       label: "재무정보 보유",
-      value: withFinancials,
+      value: stats.with_financials,
       note: "연도별 요약재무제표 연동",
-      share: totalCompanies > 0 ? withFinancials / totalCompanies : 0,
+      share: stats.total > 0 ? stats.with_financials / stats.total : 0,
       color: "#9b8bf4",
     },
     {
       label: "홈페이지 확인",
-      value: flagCounts.has_homepage,
-      note: "공식 홈페이지 검증 완료",
-      share: totalCompanies > 0 ? flagCounts.has_homepage / totalCompanies : 0,
+      value: stats.flags.has_homepage,
+      note: "홈페이지 주소가 확인된 기업",
+      share: stats.total > 0 ? stats.flags.has_homepage / stats.total : 0,
       color: "#f59260",
     },
   ];
@@ -229,7 +203,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
       title: "조건으로 좁히는 기업 탐색",
       description:
         "지역·세부지역, 업종, 기업 규모, 직원수, 연락처 보유 여부를 조합해 대상 기업을 바로 추립니다. 같은 항목은 여러 개를 더할 수 있고, 회사명·대표자명·법인등록번호 통합 검색을 지원합니다.",
-      chips: [`지역 ${regionAgg.length}`, `업종 ${industryAgg.length}`, "규모 · 직원수 구간"],
+      chips: [`지역 ${stats.region.length}`, `업종 ${stats.industry.length}`, "규모 · 직원수 구간"],
       action: { label: "기업 조회 시작", onClick: () => goToList({}) },
     },
     {
@@ -243,9 +217,9 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
       description:
         "공식 홈페이지, 전화, 이메일, SNS가 확인된 기업을 필터 한 번으로 분리합니다. 영업·아웃리치 리스트를 만드는 데 걸리는 시간을 줄입니다.",
       chips: [
-        `전화 ${formatNumber(flagCounts.has_phone)}`,
-        `이메일 ${formatNumber(flagCounts.has_email)}`,
-        `SNS ${formatNumber(flagCounts.has_sns)}`,
+        `전화 ${formatNumber(stats.flags.has_phone)}`,
+        `이메일 ${formatNumber(stats.flags.has_email)}`,
+        `SNS ${formatNumber(stats.flags.has_sns)}`,
       ],
       action: { label: "연락 가능 기업 보기", onClick: () => goToList({ contact: ["has"] }) },
     },
@@ -259,7 +233,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
       title: "연도별 재무 추이 분석",
       description:
         "기업 상세에서 매출액·영업이익·당기순이익 추이와 이익률·부채비율 게이지, 자산 구성까지 시각화로 확인합니다. 목록에서는 매출액·YoY로 정렬할 수 있습니다.",
-      chips: [`재무 보유 ${formatNumber(withFinancials)}`, "최대 11개년 추이", "YoY 증감"],
+      chips: [`재무 보유 ${formatNumber(stats.with_financials)}`, "최대 11개년 추이", "YoY 증감"],
       preview: <FinancePreview />,
       action: { label: "재무 데이터 탐색", onClick: () => goToList({}) },
     },
@@ -272,15 +246,15 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
       icon: <Database className="h-5 w-5" aria-hidden="true" />,
       title: "수집 파이프라인 운영",
       description:
-        "전처리 원천 70.8만 기업에서 신규분을 선별해 크롤링하고 DB 적재까지 자동으로 이어집니다. 실행 상태·로그·이력을 화면에서 모니터링합니다.",
-      chips: [`원천 ${formatNumber(SOURCE_UNIVERSE)} 기업`, "신규분 자동 선별", "실행 이력 관리"],
+        "기업 목록에서 아직 수집하지 않은 기업을 골라 연락처를 모으고 DB에 저장합니다. 진행률과 실패 이유, 실행 이력을 화면에서 확인합니다.",
+      chips: ["신규분 자동 선별", "진행률 · 실패 이유", "실행 이력 관리"],
       action: { label: "수집 현황 보기", onClick: () => goTo("pipeline") },
     },
     {
       no: "05",
       node: "수집 출처",
       nodeSub: "공공데이터 · 웹 크롤링",
-      coreStatus: "필드별 근거를 남기는 중",
+      coreStatus: "출처를 구분하는 중",
       eyebrow: "출처",
       icon: <FileSearch className="h-5 w-5" aria-hidden="true" />,
       title: (
@@ -291,9 +265,9 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
         </>
       ),
       description:
-        "금융위원회 공공데이터와 자체 웹 크롤링으로 수집하며, 모든 필드는 어떤 출처에서 왔는지 근거와 함께 저장됩니다. 기업 상세의 “근거 출처”에서 필드별 수집 근거 링크를 확인할 수 있습니다.",
+        "기업 기본 정보와 재무는 금융위원회 공공데이터에서, 연락처와 홈페이지는 웹에서 수집합니다. 기업 상세의 “근거 출처”에서 어떤 항목이 어느 쪽에서 왔는지 확인할 수 있습니다.",
       chips: [],
-      action: { label: "기업 상세에서 근거 확인", onClick: () => goToList({}) },
+      action: { label: "기업 상세에서 출처 확인", onClick: () => goToList({}) },
     },
   ];
 
@@ -361,7 +335,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
                 className="mt-6 max-w-[540px] text-[16px] leading-relaxed text-slate-300 sm:text-[17px]"
               >
                 복잡한 정보의 바다에서 방향을 잡아주는 나침반 —{" "}
-                전국 {formatNumber(SOURCE_UNIVERSE)}개 기업의 기본 정보와 연락처, 연도별 재무를
+                전국 {formatNumber(stats.total)}개 기업의 기본 정보와 연락처, 연도별 재무를
                 한곳에서 조회해보세요.
               </motion.p>
 
@@ -425,7 +399,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
             aria-hidden="true"
           />
           <div className="mx-auto grid max-w-[1320px] grid-cols-2 gap-x-6 gap-y-7 px-5 py-8 sm:px-6 lg:grid-cols-4 lg:py-9 [@media(max-height:860px)]:py-6 [@media(max-height:760px)]:py-4">
-            {stats.map((stat, index) => (
+            {statCards.map((stat, index) => (
               <motion.div
                 key={stat.label}
                 variants={rise}
@@ -491,7 +465,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
               viewport={{ once: true, margin: "-60px" }}
             >
               <h2 className="text-[26px] font-bold leading-tight tracking-tight sm:text-[32px]">
-                지금 {formatNumber(totalCompanies)}개 기업 데이터를 탐색해 보세요
+                지금 {formatNumber(stats.total)}개 기업 데이터를 탐색해 보세요
               </h2>
               <p className="mt-3 max-w-[560px] text-[14.5px] leading-relaxed text-slate-400">
                 조건 필터로 대상을 좁히고, 연락처와 재무 추이까지 한 화면에서 확인합니다.
@@ -531,7 +505,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
                 Pyxis · Company Intelligence
               </span>
               <span className="tabular-nums">
-                {generatedAt && `수집 기준 ${generatedAt} · `}금융위원회 공공데이터 + 웹 크롤링 · 근거 기반 수집
+                {generatedAt && `수집 기준 ${generatedAt} · `}금융위원회 공공데이터 + 웹 크롤링
               </span>
             </div>
           </div>

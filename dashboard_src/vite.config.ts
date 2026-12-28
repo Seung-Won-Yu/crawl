@@ -5,7 +5,12 @@ import { defineConfig, type Plugin } from "vite";
 const basePath = process.env.VITE_BASE_PATH || "/";
 const normalizedBasePath = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-// Pretendard 웹폰트 + 파비콘 주입 (parcel 번들 경로는 postbuild.js가 담당)
+// xfwd: 다른 컴퓨터에서 온 요청인지 서버가 알 수 있게 원래 주소를 함께 넘긴다
+const apiProxy = {
+  "/api": { target: process.env.PYXIS_API_URL || "http://127.0.0.1:8000", xfwd: true },
+};
+
+// Pretendard 웹폰트와 파비콘을 넣는다
 function pretendardFont(): Plugin {
   return {
     name: "inject-head-extras",
@@ -38,12 +43,9 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: mode === "static" ? "dist-static" : "dist",
   },
-  // vite preview(dist 확인용)에서 /api를 로컬 FastAPI(:8000)로 넘긴다 — 빌드 결과물에는 영향 없음
-  preview: {
-    proxy: {
-      "/api": "http://127.0.0.1:8000",
-    },
-  },
+  // npm run dev·preview에서 /api를 로컬 서버로 넘긴다 (빌드 결과에는 영향 없음)
+  server: { proxy: apiProxy },
+  preview: { proxy: apiProxy },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

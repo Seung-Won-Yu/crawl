@@ -1,0 +1,45 @@
+name: 검사
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04 # PostgreSQL 16이 들어 있다
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      # DB 시험이 조용히 건너뛰어지지 않게 먼저 확인한다
+      - run: test -x /usr/lib/postgresql/16/bin/initdb
+      - run: python -m unittest discover -s tests -t .
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard_src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard_src/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

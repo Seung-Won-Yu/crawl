@@ -17,5 +17,9 @@ dashboard_src/.parcel-cache/
 dashboard_src/parcel-dist/
 dashboard_src/bundle.html
 
-# Pipeline outputs
+# 수집 결과 사본과 실행 로그 (연락처와 접속 정보가 들어 있다)
 data/pipeline_runs/
+data/pipeline_web_runs/
+
+# 정적 화면용으로 뽑은 실제 데이터
+dashboard_src/public/static-data/

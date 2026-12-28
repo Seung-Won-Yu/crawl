@@ -15,62 +15,33 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { formatNumber } from "@/lib/companies";
+import { PipelineProgress } from "@/components/PipelineProgress";
+import { isStatic } from "@/lib/data-source";
+import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
+import {
+  type PipelineRun,
+  type PipelineStatus,
+  fetchPipelineStatus,
+  startPipeline,
+  stopPipeline,
+} from "@/lib/pipeline";
 
-/* ---------------------------------------------------------------------------
- * 데이터 수집 — DB 기업 목록 → 사람인 크롤링 → PostgreSQL 적재 파이프라인의
- * 실행/중지/모니터링 화면. 백엔드 /api/pipeline/* 와 연동한다.
- * ------------------------------------------------------------------------- */
-
-type PipelineRun = {
-  run_id?: string;
-  phase?: string;
-  dry_run?: boolean;
-  limit?: number | null;
-  skip_existing?: boolean;
-  company_count?: number | null;
-  error?: string | null;
-  started_at?: string;
-  finished_at?: string | null;
-  running?: boolean;
-  log_tail?: string;
-};
-
-type StatusResponse = {
-  running: boolean;
-  current: PipelineRun | null;
-  history: PipelineRun[];
-};
+/* 데이터 수집을 실행·중지하고 진행 상황을 보는 화면 (서버의 /api/pipeline/*) */
 
 const PHASE_META: Record<string, { label: string; color: string; busy?: boolean }> = {
   starting: { label: "준비 중", color: "var(--viz-blue)", busy: true },
-  exporting: { label: "DB 내보내기", color: "var(--viz-blue)", busy: true },
   selecting: { label: "수집 대상 조회", color: "var(--viz-blue)", busy: true },
-  crawling: { label: "크롤링 진행 중", color: "var(--viz-blue)", busy: true },
-  loading: { label: "DB 적재 중", color: "var(--viz-violet)", busy: true },
+  crawling: { label: "수집 중", color: "var(--viz-blue)", busy: true },
+  stopping: { label: "멈추는 중", color: "var(--status-warning)", busy: true },
   done: { label: "완료", color: "var(--status-good)" },
   failed: { label: "실패", color: "var(--status-critical)" },
   stopped: { label: "중단됨", color: "var(--status-warning)" },
 };
 
-function formatDateTime(iso?: string | null) {
-  if (!iso) return "-";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function formatElapsed(start?: string, end?: string | null) {
-  if (!start) return "-";
-  const from = new Date(start).getTime();
-  const to = end ? new Date(end).getTime() : Date.now();
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return "-";
-  const seconds = Math.floor((to - from) / 1000);
-  if (seconds < 60) return `${seconds}초`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}분 ${seconds % 60}초`;
-  return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+function elapsed(run: PipelineRun) {
+  const end = run.finished_at ?? (run.running && !isStatic ? undefined : run.updated_at);
+  const from = new Date(run.started_at ?? "").getTime();
+  return formatDuration(((end ? new Date(end).getTime() : Date.now()) - from) / 1000);
 }
 
 function runModeLabel(run: PipelineRun) {
@@ -153,9 +124,9 @@ function SectionCard({
   );
 }
 
-export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
-  const [status, setStatus] = useState<StatusResponse | null>(null);
-  const [loadError, setLoadError] = useState(false);
+export function PipelinePage() {
+  const [status, setStatus] = useState<PipelineStatus | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [limitText, setLimitText] = useState("");
@@ -164,85 +135,65 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
 
-  const fetchStatus = useCallback(async () => {
-    if (readOnly) return;
+  const refresh = useCallback(async () => {
     try {
-      const response = await fetch("/api/pipeline/status", { headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(String(response.status));
-      setStatus((await response.json()) as StatusResponse);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
+      setStatus(await fetchPipelineStatus());
+      setLoadError("");
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
     }
-  }, [readOnly]);
-
-  useEffect(() => {
-    if (readOnly) return;
-    void fetchStatus();
-    const timer = window.setInterval(() => void fetchStatus(), status?.running ? 4000 : 10000);
-    return () => window.clearInterval(timer);
-  }, [fetchStatus, readOnly, status?.running]);
-
-  useEffect(() => {
-    const node = logRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [status?.current?.log_tail]);
+  }, []);
 
   const running = Boolean(status?.running);
   const current = status?.current ?? null;
 
-  const start = useCallback(async () => {
-    if (readOnly) return;
+  useEffect(() => {
+    void refresh();
+    if (isStatic) return;
+    const timer = window.setInterval(() => void refresh(), running ? 4000 : 10000);
+    return () => window.clearInterval(timer);
+  }, [refresh, running]);
+
+  useEffect(() => {
+    const node = logRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [current?.log_tail]);
+
+  const request = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setActionError("");
     setConfirming(false);
     try {
-      const limit = limitText.trim() === "" ? null : Number(limitText);
-      if (limit !== null && (!Number.isInteger(limit) || limit <= 0)) {
-        setActionError("처리 제한은 1 이상의 정수여야 합니다.");
-        return;
-      }
-      const response = await fetch("/api/pipeline/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit, dry_run: dryRun, skip_existing: skipExisting }),
-      });
-      if (!response.ok) {
-        const detail = (await response.json().catch(() => null)) as { detail?: string } | null;
-        setActionError(detail?.detail ?? `실행 요청 실패 (${response.status})`);
-        return;
-      }
-      await fetchStatus();
-    } catch {
-      setActionError("실행 요청 중 네트워크 오류가 발생했습니다.");
+      await action();
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
-  }, [dryRun, fetchStatus, limitText, readOnly, skipExisting]);
+  };
 
-  const stop = useCallback(async () => {
-    if (readOnly) return;
-    setBusy(true);
-    setActionError("");
-    try {
-      const response = await fetch("/api/pipeline/stop", { method: "POST" });
-      if (!response.ok) {
-        const detail = (await response.json().catch(() => null)) as { detail?: string } | null;
-        setActionError(detail?.detail ?? `중지 요청 실패 (${response.status})`);
-      }
-      await fetchStatus();
-    } catch {
-      setActionError("중지 요청 중 네트워크 오류가 발생했습니다.");
-    } finally {
-      setBusy(false);
+  const start = () => {
+    const limit = limitText.trim() === "" ? null : Number(limitText);
+    if (limit !== null && (!Number.isInteger(limit) || limit <= 0)) {
+      setActionError("처리 제한은 1 이상의 정수여야 합니다.");
+      return;
     }
-  }, [fetchStatus, readOnly]);
+    void request(() => startPipeline({ limit, dry_run: dryRun, skip_existing: skipExisting }));
+  };
+
+  const locked = !status?.can_control;
+  const lockedReason = isStatic
+    ? "이 화면은 서버 없이 열려 있어 수집을 실행할 수 없습니다."
+    : status?.can_control === false
+      ? "수집 실행·중지와 로그 보기는 서버를 켠 컴퓨터에서 http://127.0.0.1 주소로 접속했을 때만 됩니다."
+      : "";
 
   return (
     <div className="flex flex-col gap-4">
-      {readOnly && (
-        <div
-          className="flex items-start gap-3 rounded-lg border px-4 py-3 text-[13px]"
+      {lockedReason && (
+        <p
+          className="flex items-start gap-2.5 rounded-lg border px-4 py-3 text-[13px]"
           style={{
             borderColor: "color-mix(in srgb, var(--status-warning) 42%, hsl(var(--border)))",
             backgroundColor: "color-mix(in srgb, var(--status-warning) 8%, hsl(var(--card)))",
@@ -253,13 +204,8 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
             style={{ color: "var(--status-warning)" }}
             aria-hidden="true"
           />
-          <div>
-            <p className="font-semibold">데이터 수집 기능 미리보기</p>
-            <p className="mt-0.5 text-muted-foreground">
-              공개 대시보드에서는 화면만 제공됩니다. 실제 수집 실행과 진행 상황 확인은 로컬 API 환경에서 사용할 수 있습니다.
-            </p>
-          </div>
-        </div>
+          {lockedReason}
+        </p>
       )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
@@ -267,20 +213,21 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
           <SectionCard
             color="var(--viz-blue)"
             icon={<Database className="h-4 w-4" />}
-            title="파이프라인 상태"
+            title="수집 상태"
             right={current ? <PhaseBadge phase={current.phase} /> : undefined}
           >
-            {readOnly ? (
-              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
-                정적 미리보기에서는 실행 상태를 불러오지 않습니다.
+            {loadError && status && (
+              <p className="mb-3 rounded-lg border border-dashed px-3 py-2 text-[12.5px]" role="alert">
+                서버와 연결이 끊겨 아래는 마지막으로 받은 상태입니다. {loadError}
               </p>
-            ) : loadError && !status ? (
+            )}
+            {loadError && !status ? (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
-                상태 API에 연결하지 못했습니다. 서버가 실행 중인지 확인하세요.
+                {isStatic ? "서버 없이 연 화면이라 실행 상태가 없습니다." : loadError}
               </p>
             ) : !current ? (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
-                아직 실행 이력이 없습니다. 우측에서 수집을 시작하세요.
+                아직 실행 이력이 없습니다. '수집 실행'에서 시작하세요.
               </p>
             ) : (
               <div className="space-y-3">
@@ -295,10 +242,12 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                   <MetaRow label="시작">{formatDateTime(current.started_at)}</MetaRow>
                   <MetaRow label={current.finished_at ? "종료" : "경과"}>
                     {current.finished_at
-                      ? `${formatDateTime(current.finished_at)} (${formatElapsed(current.started_at, current.finished_at)})`
-                      : formatElapsed(current.started_at, null)}
+                      ? `${formatDateTime(current.finished_at)} (${elapsed(current)})`
+                      : elapsed(current)}
                   </MetaRow>
                 </dl>
+
+                <PipelineProgress run={current} />
 
                 {current.error && (
                   <p
@@ -321,8 +270,8 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                     <span className="flex items-center gap-1.5 text-[12.5px] font-medium">
                       <CheckCircle2 className="h-4 w-4" style={{ color: "var(--status-good)" }} aria-hidden="true" />
                       {current.dry_run
-                        ? "연결 검증이 완료됐습니다. 크롤링·적재는 실행되지 않았습니다."
-                        : "수집·적재가 완료됐습니다. 대시보드 데이터는 30초 내 갱신됩니다."}
+                        ? "연결 검증이 끝났습니다. 수집은 하지 않았습니다."
+                        : "수집이 끝났습니다. 대시보드에는 1분 안에 반영됩니다."}
                     </span>
                     {!current.dry_run && (
                       <Button size="sm" variant="outline" className="h-7" onClick={() => window.location.reload()}>
@@ -342,7 +291,8 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
               ref={logRef}
               className="h-[260px] overflow-auto rounded-md border bg-[#0b1120] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-slate-300"
             >
-              {current?.log_tail?.trimEnd() || "로그가 없습니다."}
+              {current?.log_tail?.trimEnd() ||
+                (locked && current ? "로그는 서버를 켠 컴퓨터에서만 보입니다." : "로그가 없습니다.")}
             </pre>
           </SectionCard>
         </div>
@@ -361,7 +311,7 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                 placeholder="비워두면 전체"
                 value={limitText}
                 onChange={(event) => setLimitText(event.target.value)}
-                disabled={readOnly || running || busy}
+                disabled={locked || running || busy}
                 className="h-9"
               />
             </div>
@@ -371,13 +321,13 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                 id="pipeline-dry-run"
                 checked={dryRun}
                 onCheckedChange={(value) => setDryRun(value === true)}
-                disabled={readOnly || running || busy}
+                disabled={locked || running || busy}
                 className="mt-0.5"
               />
               <Label htmlFor="pipeline-dry-run" className="cursor-pointer text-[12.5px] leading-relaxed">
                 연결 검증 모드 (dry-run)
                 <span className="block text-[11.5px] font-normal text-muted-foreground">
-                  크롤링·적재 없이 DB 대상 조회와 명령 구성만 확인합니다.
+                  수집하지 않고 대상 기업 수와 설정만 확인합니다.
                 </span>
               </Label>
             </div>
@@ -387,7 +337,7 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                 id="pipeline-skip-existing"
                 checked={skipExisting}
                 onCheckedChange={(value) => setSkipExisting(value === true)}
-                disabled={readOnly || running || busy}
+                disabled={locked || running || busy}
                 className="mt-0.5"
               />
               <Label
@@ -396,7 +346,7 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
               >
                 이미 수집된 기업 제외 (신규분만)
                 <span className="block text-[11.5px] font-normal text-muted-foreground">
-                  companies에 있는 법인등록번호는 건너뜁니다. 해제하면 기존 수집 결과를 덮어씁니다.
+                  이미 저장된 기업은 건너뜁니다. 해제하면 기존 수집 결과를 새 결과로 바꿉니다.
                 </span>
               </Label>
             </div>
@@ -408,10 +358,22 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
             )}
 
             {running ? (
-              <Button variant="outline" className="w-full" disabled={busy} onClick={() => void stop()}>
-                <Square className="mr-1.5 h-3.5 w-3.5" style={{ color: "var(--status-critical)" }} aria-hidden="true" />
-                실행 중지
-              </Button>
+              <div className="space-y-1.5">
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  disabled={locked || busy}
+                  onClick={() => void request(stopPipeline)}
+                >
+                  <Square className="mr-1.5 h-3.5 w-3.5" style={{ color: "var(--status-critical)" }} aria-hidden="true" />
+                  {current?.phase === "stopping" ? "기다리지 않고 바로 끊기" : "실행 중지"}
+                </Button>
+                <p className="text-[11.5px] text-muted-foreground">
+                  {current?.phase === "stopping"
+                    ? "처리가 끝난 기업을 저장하는 중입니다. 최대 1분쯤 걸립니다."
+                    : "처리가 끝난 기업까지 저장하고 멈춥니다."}
+                </p>
+              </div>
             ) : confirming ? (
               <div
                 className="space-y-2.5 rounded-md border px-3 py-2.5"
@@ -421,15 +383,15 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                 }}
               >
                 <p className="text-[12px] leading-relaxed">
-                  <b>실제 크롤링을 시작합니다.</b>{" "}
+                  <b>실제 수집을 시작합니다.</b>{" "}
                   {skipExisting ? "아직 수집되지 않은" : "이미 수집된 기업을 포함한 전체"} 기업 중{" "}
                   {limitText.trim() ? `${formatNumber(Number(limitText))}개` : "전부"}를 대상으로 사람인에
-                  요청을 보내고, 50개 그룹이 끝날 때마다 companies·contacts에 자동 적재됩니다.
+                  요청을 보내고, 50개를 처리할 때마다 DB에 저장합니다.
                   {!limitText.trim() && " 대상이 많으면 수 일 이상 걸릴 수 있습니다."}
-                  {!skipExisting && " 기존 수집 결과는 덮어써집니다."}
+                  {!skipExisting && " 기존 수집 결과는 새 결과로 바뀝니다."}
                 </p>
                 <div className="flex gap-2">
-                  <Button size="sm" className="flex-1" disabled={busy} onClick={() => void start()}>
+                  <Button size="sm" className="flex-1" disabled={busy} onClick={start}>
                     실행 확정
                   </Button>
                   <Button size="sm" variant="outline" className="flex-1" disabled={busy} onClick={() => setConfirming(false)}>
@@ -440,9 +402,9 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
             ) : (
               <Button
                 className="w-full"
-                disabled={readOnly || busy}
+                disabled={locked || busy}
                 onClick={() => {
-                  if (dryRun) void start();
+                  if (dryRun) start();
                   else setConfirming(true);
                 }}
               >
@@ -456,10 +418,10 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
             )}
 
             <ol className="space-y-1 border-t pt-3 text-[11.5px] leading-relaxed text-muted-foreground">
-              <li>1. 수집 대상 직접 조회 (preprocessed 테이블)</li>
-              <li>2. 사람인·비즈노 동시 조회 후 우선순위 병합</li>
-              <li>3. 50개마다 PostgreSQL 직접 적재 및 payload 누적</li>
-              <li>4. 대시보드 자동 반영 (서버 캐시 최대 30초)</li>
+              <li>1. 영업 중인 영리 기업 목록 조회</li>
+              <li>2. 사람인·비즈노에서 같은 회사를 찾고 홈페이지에서 연락처 확인</li>
+              <li>3. 50개마다 DB에 저장하고 파일로도 보관</li>
+              <li>4. 대시보드에 자동 반영 (최대 1분)</li>
             </ol>
           </div>
         </SectionCard>
@@ -497,7 +459,7 @@ export function PipelinePage({ readOnly = false }: { readOnly?: boolean }) {
                     </td>
                     <td className="px-3 py-2 tabular-nums">{formatDateTime(run.started_at)}</td>
                     <td className="px-3 py-2 tabular-nums">
-                      {run.finished_at ? formatElapsed(run.started_at, run.finished_at) : "-"}
+                      {run.finished_at ? elapsed(run) : "-"}
                     </td>
                   </tr>
                 ))}
