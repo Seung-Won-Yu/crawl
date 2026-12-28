@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Database } from "lucide-react";
-import { isStaticDataMode } from "@/lib/data-source";
+import { isDemo } from "@/lib/data-source";
 import { Overview } from "@/components/Overview";
 import { CompanyList } from "@/components/CompanyList";
 import { CompanyDetail } from "@/components/CompanyDetail";
@@ -10,13 +10,11 @@ import { AppHeader } from "@/components/AppHeader";
 import {
   type Company,
   type Filters,
-  dashboardData,
   defaultFilters,
-  formatNumber,
-  hasData,
-  loadFailed,
-  totalCompanies,
+  loadError,
+  stats,
 } from "@/lib/companies";
+import { formatDate, formatNumber } from "@/lib/format";
 
 const THEME_KEY = "ax-dashboard-theme";
 
@@ -42,15 +40,6 @@ function useTheme() {
   return { dark, toggle };
 }
 
-function formatGeneratedAt(value?: string) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.${String(
-    date.getDate(),
-  ).padStart(2, "0")}`;
-}
-
 function MissingData() {
   return (
     <div className="flex min-h-[70vh] items-center justify-center px-6">
@@ -63,7 +52,7 @@ function MissingData() {
         </span>
         <h2 className="mt-4 text-lg font-semibold">데이터를 불러오지 못했습니다</h2>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          대시보드 API가 실행 중인지 확인한 뒤 페이지를 새로고침하세요.
+          {loadError}
         </p>
       </div>
     </div>
@@ -133,7 +122,7 @@ const VIEW_HEADINGS: Record<View, { title: string; description: string }> = {
   },
   pipeline: {
     title: "데이터 수집",
-    description: "DB 기업 목록 기준으로 크롤링 파이프라인을 실행하고 진행 상황을 확인하세요.",
+    description: "기업 목록을 바탕으로 연락처를 수집하고 진행 상황과 실패 이유를 확인하세요.",
   },
 };
 
@@ -150,7 +139,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => setViewState(viewFromHash(window.location.hash));
+    const onHashChange = () => {
+      setViewState(viewFromHash(window.location.hash));
+      setSelected(null); // 상세를 연 채 뒤로 가면 상세도 닫는다
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -164,10 +156,16 @@ export default function App() {
     [setView],
   );
 
-  const generatedAt = useMemo(
-    () => formatGeneratedAt(dashboardData.generated_at),
-    [],
-  );
+  const { crawled, registry, financial } = stats.data_dates;
+  // 자료마다 기준 시점이 달라 함께 보여준다. 오래된 재무를 최신으로 오해하지 않게 한다
+  const dataDates = [
+    ["웹 수집", crawled],
+    ["기업 목록", registry],
+    ["재무", financial],
+  ]
+    .filter(([, value]) => value)
+    .map(([label, value]) => `${label} ${formatDate(value)}`)
+    .join(" · ");
   const heading = VIEW_HEADINGS[view];
 
   return (
@@ -182,13 +180,22 @@ export default function App() {
         onNavigate={(next) => setView(next as View)}
         dark={dark}
         onToggleTheme={toggle}
-        generatedAt={generatedAt}
+        generatedAt={formatDate(crawled)}
         onSearch={(query) => goToList({ query })}
       />
 
-      {loadFailed ? (
+      {isDemo && (
+        <p
+          className="px-5 py-2 text-center text-[13px] font-medium"
+          style={{ backgroundColor: "color-mix(in srgb, var(--status-warning) 16%, hsl(var(--card)))" }}
+        >
+          표본 화면입니다. 회사명·연락처·재무 수치는 모두 지어낸 값이며 실제 기업이 아닙니다.
+        </p>
+      )}
+
+      {loadError ? (
         <MissingData />
-      ) : !hasData && view !== "pipeline" ? (
+      ) : stats.total === 0 && view !== "pipeline" ? (
         /* DB가 비어 있어도 데이터 수집 화면은 항상 접근 가능해야 한다 */
         <EmptyData onGoCollect={() => setView("pipeline")} />
       ) : view === "home" ? (
@@ -209,9 +216,14 @@ export default function App() {
             </div>
             <p className="mt-1 pl-3.5 text-sm text-muted-foreground">
               {view === "overview"
-                ? `${formatNumber(totalCompanies)}개 기업의 분포를 한눈에 살펴보고, 차트를 눌러 목록으로 이동하세요.`
+                ? `${formatNumber(stats.total)}개 기업의 분포를 한눈에 살펴보고, 차트를 눌러 목록으로 이동하세요.`
                 : heading.description}
             </p>
+            {view !== "pipeline" && dataDates && (
+              <p className="mt-1 pl-3.5 text-[12.5px] tabular-nums text-muted-foreground">
+                자료 기준일: {dataDates}
+              </p>
+            )}
           </div>
 
           {/* key로 뷰 전환마다 remount → 짧은 rise 진입 (내용 순간이동 방지) */}
@@ -226,7 +238,7 @@ export default function App() {
                 selectedId={selected?.id}
               />
             ) : (
-              <PipelinePage readOnly={isStaticDataMode} />
+              <PipelinePage />
             )}
           </div>
         </main>

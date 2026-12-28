@@ -193,7 +193,7 @@ function FlowCanvas({
               >
                 <span
                   className={cn(
-                    "relative flex h-[46px] w-[46px] items-center justify-center rounded-full border transition-all duration-[420ms]",
+                    "relative flex h-[46px] w-[46px] items-center justify-center rounded-full border transition-all [transition-duration:420ms]",
                     state === "active" && "scale-110",
                   )}
                   style={{
@@ -241,7 +241,7 @@ function FlowCanvas({
                       {step.no}
                     </span>
                     <span
-                      className="text-[12.5px] font-semibold transition-colors duration-[420ms]"
+                      className="text-[12.5px] font-semibold transition-colors [transition-duration:420ms]"
                       style={{
                         color: state === "idle" ? "var(--flow-ink-muted)" : "var(--flow-ink)",
                       }}

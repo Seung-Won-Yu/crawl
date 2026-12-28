@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatNumber, formatShare } from "@/lib/companies";
+import { formatNumber, formatShare } from "@/lib/format";
 
 /** Grow-in transition for bar fills (skipped under prefers-reduced-motion). */
 function useMounted() {

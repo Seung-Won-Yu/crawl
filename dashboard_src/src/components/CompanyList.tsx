@@ -35,25 +35,22 @@ import { DeltaChip } from "@/components/financial";
 import {
   type Company,
   type Filters,
-  UNKNOWN,
-  compact,
   defaultFilters,
-  districtAgg,
-  districtValue,
-  employeeBands,
+  districtNames,
+  employeeBandLabels,
   fetchCompanyPage,
+  scaleGroups,
+  stats,
+  statusLabels,
+} from "@/lib/companies";
+import {
+  compact,
   formatKoreanMoney,
   formatNumber,
-  industryAgg,
-  knownSubregions,
-  regionAgg,
-  scaleGroup,
-  scaleGroups,
-  statusLabels,
-  supportsSubregionFilter,
   toFiniteNumber,
+  UNKNOWN,
   yoyChange,
-} from "@/lib/companies";
+} from "@/lib/format";
 
 const salesOf = (row: Company) => toFiniteNumber(row.financials?.sales);
 
@@ -148,10 +145,7 @@ const CONTACT_LABEL: Record<string, string> = { has: "있음", none: "없음" };
 function chipText(key: MultiKey, value: string): string {
   if (key === "status") return statusLabels[value] ?? value;
   if (key === "contact") return CONTACT_LABEL[value] ?? value;
-  if (key === "employees") {
-    if (value === "unknown") return "미확인";
-    return employeeBands.find((band) => band.key === value)?.label ?? value;
-  }
+  if (key === "employees") return employeeBandLabels[value] ?? value;
   return value;
 }
 
@@ -175,14 +169,17 @@ function MultiSelect({
   disabled?: boolean;
 }) {
   const remaining = options.filter((option) => !selected.includes(option.value));
+  const first = options.find((option) => option.value === selected[0])?.label ?? selected[0];
   return (
     <Select value="" onValueChange={onAdd} disabled={disabled || options.length === 0}>
       <SelectTrigger className={cn("h-9", width, selected.length > 0 && activeFilterClass)}>
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-muted-foreground">{placeholder}</span>
-          {selected.length > 0 && (
+          <span className={cn("truncate", !first && "text-muted-foreground")}>
+            {first ?? placeholder}
+          </span>
+          {selected.length > 1 && (
             <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[10.5px] font-semibold tabular-nums text-primary">
-              {selected.length}
+              +{selected.length - 1}
             </span>
           )}
         </span>
@@ -261,7 +258,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
   const [pageRows, setPageRows] = useState<Company[]>([]);
   const [totalRows, setTotalRows] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     setPage(1);
@@ -281,14 +278,14 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
         .then((result) => {
           setPageRows(result.companies);
           setTotalRows(result.total);
-          setLoadError(false);
+          setLoadError("");
           setLoading(false);
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
           console.error("Failed to load companies", error);
           setPageRows([]);
-          setLoadError(true);
+          setLoadError(error instanceof Error ? error.message : String(error));
           setLoading(false);
         });
     }, delay);
@@ -303,15 +300,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
 
   // 선택한 지역들의 세부지역을 모두 모아 보여준다 (중복 제거·정렬)
   const districtOptions = useMemo(() => {
-    const out = new Set<string>();
-    for (const region of filters.region) {
-      if (!supportsSubregionFilter(region)) continue;
-      const present = new Set(districtAgg(region).map((row) => row.key));
-      for (const district of knownSubregions(region)) {
-        if (present.has(district)) out.add(district);
-      }
-    }
-    return [...out];
+    return [...new Set(filters.region.flatMap(districtNames))];
   }, [filters.region]);
 
   const patch = (partial: Partial<Filters>) => setFilters({ ...filters, ...partial });
@@ -328,11 +317,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
     const nextValues = filters[key].filter((item) => item !== value);
     const next: Filters = { ...filters, [key]: nextValues };
     if (key === "region") {
-      const allowed = new Set<string>();
-      for (const region of nextValues) {
-        if (!supportsSubregionFilter(region)) continue;
-        for (const district of knownSubregions(region)) allowed.add(district);
-      }
+      const allowed = new Set(nextValues.flatMap(districtNames));
       next.district = filters.district.filter((district) => allowed.has(district));
     }
     setFilters(next);
@@ -411,7 +396,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
             width="w-[116px]"
             placeholder="전체"
             selected={filters.region}
-            options={regionAgg.map((row) => ({ value: row.key, label: row.key }))}
+            options={stats.region.map((row) => ({ value: row.key, label: row.key }))}
             onAdd={(value) => addValue("region", value)}
           />
         </FilterField>
@@ -432,7 +417,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
             width="w-[116px]"
             placeholder="전체"
             selected={filters.industry}
-            options={industryAgg.map((row) => ({ value: row.key, label: row.key }))}
+            options={stats.industry.map((row) => ({ value: row.key, label: row.key }))}
             onAdd={(value) => addValue("industry", value)}
           />
         </FilterField>
@@ -479,10 +464,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
             width="w-[118px]"
             placeholder="전체"
             selected={filters.employees}
-            options={[
-              ...employeeBands.map((band) => ({ value: band.key, label: band.label })),
-              { value: "unknown", label: "미확인" },
-            ]}
+            options={Object.entries(employeeBandLabels).map(([value, label]) => ({ value, label }))}
             onAdd={(value) => addValue("employees", value)}
           />
         </FilterField>
@@ -619,7 +601,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {loadError
-                  ? "잠시 후 다시 시도하거나 데이터 서버 상태를 확인해 주세요."
+                  ? loadError
                   : "검색어나 필터를 조정해 보세요."}
               </p>
             </div>
@@ -646,7 +628,6 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
               </TableHeader>
               <TableBody>
                 {pageRows.map((row) => {
-                  const district = districtValue(row);
                   const selected = row.id === selectedId;
                   return (
                     <TableRow
@@ -695,8 +676,8 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
                       </TableCell>
                       <TableCell className="py-2.5 text-[13px]">
                         {compact(row.sido)}
-                        {district && (
-                          <span className="ml-1 text-xs text-muted-foreground">{district}</span>
+                        {row.district && (
+                          <span className="ml-1 text-xs text-muted-foreground">{row.district}</span>
                         )}
                       </TableCell>
                       <TableCell className="py-2.5 text-right">
@@ -721,7 +702,7 @@ export function CompanyList({ filters, setFilters, onSelect, selectedId }: Compa
                         />
                       </TableCell>
                       <TableCell className="py-2.5">
-                        <ScaleBadge value={scaleGroup(row.scale?.company_type) || UNKNOWN} />
+                        <ScaleBadge value={row.scale?.group || UNKNOWN} />
                       </TableCell>
                       <TableCell className="py-2.5 text-right text-[13px] tabular-nums">
                         {compact(row.scale?.employee_count)}

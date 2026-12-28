@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BadgeCheck,
   CheckCircle2,
-  ChevronDown,
   ExternalLink,
   Factory,
   Globe,
@@ -24,25 +23,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { Separator } from "@/components/ui/separator";
 import { FinancialSection } from "@/components/financial";
 import { cn } from "@/lib/utils";
-import {
-  type Company,
-  compact,
-  contactLabels,
-  formatNumber,
-  isLinkUrl,
-  scaleGroup,
-  statusLabels,
-  UNKNOWN,
-} from "@/lib/companies";
+import { type Company, contactLabels, statusLabels } from "@/lib/companies";
+import { compact, formatDateTime, formatNumber, isLinkUrl, UNKNOWN } from "@/lib/format";
 
 function StatusPill({ status }: { status?: string }) {
   const key = status && statusLabels[status] ? status : "unknown";
@@ -212,17 +197,9 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
   const contacts = (company?.contacts ?? []).filter((item) =>
     ["email", "sns", "phone_number", "fax_number"].includes(item.type),
   );
-  const evidence = (company?.field_evidence ?? []).filter(
-    (item) => item.source || item.source_url,
-  );
-  const sources = [...new Set(evidence.map((item) => item.source).filter(Boolean))] as string[];
-  const homepageEvidence = (company?.field_evidence ?? []).find(
-    (item) => item.field === "homepage" && item.source_url,
-  );
-  const scale = company ? scaleGroup(company.scale?.company_type) : "";
+  const scale = company?.scale?.group ?? "";
 
-  /* 웹 크롤링이 이 기업에서 실제로 채운 항목 — 실존하는 값만 나열한다.
-     (field_evidence는 현재 파이프라인에서 채우지 않으므로 개수로 표기하지 않는다) */
+  /* 웹 크롤링이 이 기업에서 실제로 채운 항목만 나열한다 */
   const crawledItems = company
     ? [
         contacts.length > 0 ? `연락처 ${formatNumber(contacts.length)}건` : "",
@@ -230,8 +207,7 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
         compact(company.business_overview, "") ? "기업 개요" : "",
         compact(company.scale?.employee_count, "") ? "사원수" : "",
         compact(company.scale?.revenue, "") ? "매출액(최신)" : "",
-        compact(company.owner ?? company.representative?.name, "") ? "대표자" : "",
-        (company.url_map?.length ?? 0) > 0 ? `주요 URL ${formatNumber(company.url_map!.length)}건` : "",
+        compact(company.owner, "") ? "대표자" : "",
       ].filter(Boolean)
     : [];
 
@@ -315,7 +291,7 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
               </SheetTitle>
               <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <SheetDescription className="text-xs text-slate-300/95">
-                  법인등록번호 {compact(company.business_registration_number, "없음")}
+                  법인등록번호 {company.id}
                 </SheetDescription>
                 {company.homepage && (
                   <a
@@ -323,7 +299,6 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 rounded-md bg-[var(--viz-blue)] px-2 py-[3px] text-[11px] font-medium text-white transition-colors hover:bg-[color-mix(in_srgb,var(--viz-blue)_85%,white)]"
-                    title={homepageEvidence ? `근거: ${compact(homepageEvidence.source)}` : undefined}
                   >
                     <Globe className="h-3 w-3" aria-hidden="true" />
                     홈페이지
@@ -448,69 +423,9 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
                 </div>
               </section>
 
-              {evidence.length > 0 && (
-              <Collapsible>
-                <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md px-1 py-1 text-[13px] font-medium transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <span className="flex items-center gap-2">
-                    <FileCheckIcon />
-                    항목별 수집 근거
-                    <Badge variant="secondary" className="rounded-full px-2 text-[11px] tabular-nums">
-                      {formatNumber(evidence.length)}
-                    </Badge>
-                  </span>
-                  <ChevronDown
-                    className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
-                    aria-hidden="true"
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <div className="mt-2 space-y-2">
-                    {sources.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {sources.map((source) => (
-                          <Badge key={source} variant="outline" className="rounded-full text-[11px]">
-                            {source}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                    {evidence.length === 0 ? (
-                      <p className="rounded-lg border border-dashed px-4 py-3 text-[13px] text-muted-foreground">
-                        항목별 수집 근거가 없습니다.
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-border/70 rounded-lg border px-4 py-1">
-                        {evidence.map((item, index) => (
-                          <div
-                            key={`${item.field}-${index}`}
-                            className="flex items-center gap-3 py-[9px] text-[13px]"
-                          >
-                            <span className="w-[150px] shrink-0 truncate text-muted-foreground" title={item.field}>
-                              {compact(item.field)}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate">{compact(item.source)}</span>
-                            {item.source_url && (
-                              <a
-                                href={item.source_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="shrink-0 text-primary hover:underline"
-                              >
-                                source
-                              </a>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-              )}
-
               {company.update_time && (
                 <p className="text-[11px] text-muted-foreground">
-                  마지막 업데이트 {company.update_time}
+                  마지막 수집 {formatDateTime(company.update_time)}
                 </p>
               )}
             </div>
@@ -519,8 +434,4 @@ export function CompanyDetail({ company, onClose }: CompanyDetailProps) {
       </SheetContent>
     </Sheet>
   );
-}
-
-function FileCheckIcon() {
-  return <CheckCircle2 className="h-4 w-4" style={{ color: "var(--viz-aqua)" }} aria-hidden="true" />;
 }

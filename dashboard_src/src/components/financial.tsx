@@ -5,17 +5,15 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { type Company, type FinancialHistoryEntry, fetchFinancialHistory } from "@/lib/companies";
 import {
-  type Company,
-  type FinancialHistoryEntry,
-  UNKNOWN,
   compact,
-  fetchFinancialHistory,
-  formatFinancialDate,
+  formatDate,
   formatKoreanMoney,
   toFiniteNumber,
+  UNKNOWN,
   yoyChange,
-} from "@/lib/companies";
+} from "@/lib/format";
 
 /* ---------------------------------------------------------------------------
  * 재무 정보 시각화 — 기업 상세 패널 전용.
@@ -699,7 +697,7 @@ function FinancialSkeleton() {
 /* ---------------- 섹션 진입점 ---------------- */
 
 export function FinancialSection({ company }: { company: Company }) {
-  const crno = String(company.business_registration_number ?? company.id ?? "").trim();
+  const crno = company.id;
   const summaryEntry = useMemo(() => summaryToEntry(company), [company]);
   const [history, setHistory] = useState<FinancialHistoryEntry[] | null>(summaryEntry ? null : []);
 
@@ -742,7 +740,7 @@ export function FinancialSection({ company }: { company: Company }) {
     <div className="space-y-2">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-[11px] text-muted-foreground">
         <TrendingUp className="h-3.5 w-3.5" style={{ color: "var(--viz-blue)" }} aria-hidden="true" />
-        {formatFinancialDate(latest.base_date ?? company.financials?.base_date)} 기준
+        {formatDate(latest.base_date ?? company.financials?.base_date)} 기준
         {compact(latest.statement_type ?? company.financials?.statement_type, "") && (
           <span className="rounded-full border px-1.5 py-px text-[10.5px]">
             {compact(latest.statement_type ?? company.financials?.statement_type)}
