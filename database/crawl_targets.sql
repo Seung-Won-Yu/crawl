@@ -24,6 +24,3 @@ WHERE s.status = '계속사업자'
         LIMIT 1
     )
   );
-
-GRANT SELECT ON public.crawl_targets TO db_crawler;
-GRANT SELECT ON public.crawl_targets TO db_uploader;

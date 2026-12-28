@@ -42,6 +42,3 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'pg_trgm을 쓸 수 없어 검색 인덱스를 만들지 않았습니다: %', SQLERRM;
 END $$;
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.company_facets TO db_crawler;
-GRANT ALL ON public.company_facets TO db_uploader;

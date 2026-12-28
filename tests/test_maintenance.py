@@ -14,6 +14,7 @@ from unittest import mock
 import cleanup_contacts
 import load_financial_postgres
 from ax_db_updater import download_financial_info_csv, public_api
+from common import config
 from dashboard import facets
 from tests.support import db, pg
 
@@ -86,6 +87,16 @@ class Maintenance(unittest.TestCase):
             [(CRNO, True, 1500), (OTHER, True, None)],
             self.rows("SELECT crno, has_financials, sales::int FROM company_facets ORDER BY crno"),
         )
+
+    def test_renamed_accounts_get_the_same_permissions(self) -> None:
+        with mock.patch.dict(os.environ, POSTGRES_USER="reader_renamed", DB_USER="writer_renamed"):
+            db.reset()
+            with closing(config.connect("crawler", application_name="test")) as connection, connection.cursor() as cursor:
+                cursor.execute("SELECT current_user, (SELECT count(*) FROM crawl_targets)")
+                self.assertEqual(cursor.fetchone(), ("reader_renamed", 0))
+                cursor.execute("DELETE FROM company_facets")
+            with closing(config.connect("uploader", application_name="test")) as connection, connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM crawl_targets")
 
     def test_contact_cleanup(self) -> None:
         before = [

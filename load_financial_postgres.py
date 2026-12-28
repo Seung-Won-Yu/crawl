@@ -18,6 +18,8 @@ import argparse
 import csv
 from pathlib import Path
 
+from psycopg2 import sql
+
 from common import config
 from dashboard import facets
 
@@ -197,9 +199,11 @@ def main() -> int:
         with connection, connection.cursor() as cursor:
             cursor.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
             cursor.execute(
-                "GRANT SELECT ON public.financial_statements_raw, "
-                "public.company_financial_summary_yearly, "
-                "public.company_financial_summary_latest TO db_crawler"
+                sql.SQL(
+                    "GRANT SELECT ON public.financial_statements_raw, "
+                    "public.company_financial_summary_yearly, "
+                    "public.company_financial_summary_latest TO {}"
+                ).format(sql.Identifier(config.role_user("crawler")))
             )
             if not args.rebuild_only:
                 cursor.execute(

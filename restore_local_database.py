@@ -94,9 +94,11 @@ def apply_schema(connection) -> None:
     connection.commit()
 
 
-# db_crawler가 쓰는 만큼만 연다. company_facets와 crawl_targets의 권한은 각 SQL 파일에 있다.
+# 수집·조회 계정에는 쓰는 만큼만 연다. 계정 이름은 .env에서 바꿀 수 있어 SQL 파일에 적지 않는다.
 CRAWLER_GRANTS = (
     "SELECT ON public.preprocessed",
+    "SELECT ON public.crawl_targets",
+    "SELECT, INSERT, UPDATE, DELETE ON public.company_facets",
     "SELECT, INSERT, UPDATE ON public.companies",
     "SELECT, INSERT, DELETE ON public.contacts",
     "SELECT ON public.financial_statements_raw",
