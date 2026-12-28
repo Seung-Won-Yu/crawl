@@ -1,0 +1,411 @@
+{
+ "full_success": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000001",
+   "owner": "김가온",
+   "industry": "금속 가공제품 제조업",
+   "company_address": "경기 수원시 영통구 가상로 11",
+   "business_description": "CNC 정밀 가공 부품",
+   "homepage": "https://www.hanbit-precision.example/",
+   "company_type": "중소기업",
+   "employee_count": "31명",
+   "revenue": "52억 1,000만원",
+   "company_name": "(주)한빛정밀",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "031-012-3456"
+   ],
+   [
+    "fax_number",
+    "031-012-3457"
+   ],
+   [
+    "email",
+    "sales@hanbit-precision.example"
+   ],
+   [
+    "phone_number",
+    "031-012-3400"
+   ]
+  ]
+ },
+ "homepage_from_bizno": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000002",
+   "owner": "이다온",
+   "industry": "제조업",
+   "company_address": "전남 여수시 가상항로 22",
+   "business_description": "수산물 가공",
+   "homepage": "http://nurifood.example/",
+   "company_type": null,
+   "employee_count": "12명",
+   "revenue": null,
+   "company_name": "누리푸드 주식회사",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "061-012-1101"
+   ],
+   [
+    "fax_number",
+    "061-012-1102"
+   ],
+   [
+    "sns",
+    "https://www.instagram.com/nurifood_sample"
+   ]
+  ]
+ },
+ "contact_page_followed": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000003",
+   "owner": "최라온 외 1명",
+   "industry": "소프트웨어 개발",
+   "company_address": "서울 강남구 가상대로 33",
+   "business_description": null,
+   "homepage": "https://solip.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "솔잎소프트",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "02-0101-2020"
+   ],
+   [
+    "fax_number",
+    "02-0101-2021"
+   ],
+   [
+    "email",
+    "help@solip.example"
+   ]
+  ]
+ },
+ "no_match_with_db_values": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000004",
+   "owner": "정마루",
+   "industry": "상품 종합 도매업",
+   "company_address": "대구광역시 달서구 가상로 44",
+   "business_description": "생활용품 도매",
+   "homepage": "https://garam-trade.example",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "가람상사",
+   "status": "check"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "053-012-4400"
+   ],
+   [
+    "fax_number",
+    "053-012-4401"
+   ]
+  ]
+ },
+ "masked_bizno": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000005",
+   "owner": "한여울",
+   "industry": null,
+   "company_address": "인천광역시 남동구 가상로 55",
+   "business_description": null,
+   "homepage": null,
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "옛터산업",
+   "status": "failed"
+  },
+  "contacts": []
+ },
+ "homepage_down": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000006",
+   "owner": "윤슬",
+   "industry": null,
+   "company_address": "부산 강서구 가상항만로 66",
+   "business_description": null,
+   "homepage": "http://bada-logis.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "바다물류",
+   "status": "check"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "051-012-6600"
+   ]
+  ]
+ },
+ "homepage_404_then_www": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000007",
+   "owner": "서도담",
+   "industry": null,
+   "company_address": "광주 북구 가상로 77",
+   "business_description": null,
+   "homepage": "https://haneul.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "하늘기획",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "062-012-7701"
+   ],
+   [
+    "email",
+    "ad@haneul.example"
+   ]
+  ]
+ },
+ "domain_for_sale": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000008",
+   "owner": "오름",
+   "industry": null,
+   "company_address": "서울 중구 가상로 88",
+   "business_description": null,
+   "homepage": "https://dalbit.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "달빛무역",
+   "status": "check"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "02-0108-8800"
+   ]
+  ]
+ },
+ "frameset_euckr": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000009",
+   "owner": "강미르",
+   "industry": null,
+   "company_address": "경기 이천시 가상로 99",
+   "business_description": null,
+   "homepage": "http://sodam.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "소담도자기",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "031-012-9900"
+   ],
+   [
+    "fax_number",
+    "031-012-9901"
+   ],
+   [
+    "email",
+    "clay@sodam.example"
+   ]
+  ]
+ },
+ "matched_by_address": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000010",
+   "owner": "문해든",
+   "industry": "화장품 제조",
+   "company_address": "충북 청주시 흥덕구 가상산단로 10",
+   "business_description": "샴푸",
+   "homepage": null,
+   "company_type": "중소기업",
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "주식회사 온새미로",
+   "status": "failed"
+  },
+  "contacts": []
+ },
+ "branches_and_privacy_numbers": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000011",
+   "owner": "남궁별",
+   "industry": null,
+   "company_address": "대전 유성구 가상로 111",
+   "business_description": null,
+   "homepage": "https://dasom.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "다솜테크",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "042-011-1111"
+   ],
+   [
+    "phone_number",
+    "042-011-1115"
+   ],
+   [
+    "phone_number",
+    "02-0111-1113"
+   ],
+   [
+    "phone_number",
+    "010-0111-1114"
+   ],
+   [
+    "fax_number",
+    "042-011-1112"
+   ],
+   [
+    "email",
+    "ld@dasom.example"
+   ],
+   [
+    "sns",
+    "https://blog.naver.com/dasom_sample"
+   ]
+  ]
+ },
+ "homepage_phone_rejected": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000012",
+   "owner": "표한결",
+   "industry": null,
+   "company_address": "경남 창원시 성산구 가상로 12",
+   "business_description": null,
+   "homepage": "https://maru.example/",
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "마루건설",
+   "status": "success"
+  },
+  "contacts": [
+   [
+    "fax_number",
+    "055-012-1201"
+   ],
+   [
+    "email",
+    "info@maru.example"
+   ]
+  ]
+ },
+ "same_ceo_other_company": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000013",
+   "owner": "김가온",
+   "industry": "음식점업",
+   "company_address": "강원 춘천시 없는로 7",
+   "business_description": "치킨 전문점",
+   "homepage": null,
+   "company_type": null,
+   "employee_count": "3명",
+   "revenue": null,
+   "company_name": "미리내전자",
+   "status": "failed"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "033-012-1300"
+   ]
+  ]
+ },
+ "saramin_http_403": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000014",
+   "owner": "류찬솔",
+   "industry": null,
+   "company_address": "서울특별시 마포구 가상로 14",
+   "business_description": null,
+   "homepage": null,
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "여우비상사",
+   "status": "failed"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "02-0114-1400"
+   ]
+  ]
+ },
+ "saramin_http_500": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000015",
+   "owner": "류찬솔",
+   "industry": null,
+   "company_address": "서울특별시 마포구 가상로 14",
+   "business_description": null,
+   "homepage": null,
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "여우비상사",
+   "status": "failed"
+  },
+  "contacts": [
+   [
+    "phone_number",
+    "02-0114-1400"
+   ]
+  ]
+ },
+ "saramin_network_error": {
+  "outcome": "processed",
+  "company": {
+   "crno": "9999000000016",
+   "owner": "배이든",
+   "industry": null,
+   "company_address": "경상북도 포항시 남구 가상로 16",
+   "business_description": null,
+   "homepage": null,
+   "company_type": null,
+   "employee_count": null,
+   "revenue": null,
+   "company_name": "이슬기계",
+   "status": "failed"
+  },
+  "contacts": []
+ }
+}
