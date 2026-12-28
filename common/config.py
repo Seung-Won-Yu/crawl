@@ -23,8 +23,10 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 RUN_ROOT = DATA_DIR / "pipeline_web_runs"
-# 수집 결과의 파일 사본 (폴더 이름은 처음 전체 수집 때 정한 것을 그대로 쓴다)
-CRAWL_BACKUP_DIR = DATA_DIR / "pipeline_runs" / "saramin_only_full_002" / "postgresql_payload"
+
+
+class SettingError(RuntimeError):
+    """.env 값이 없거나 잘못됐다."""
 
 
 def load_env() -> None:
@@ -44,6 +46,13 @@ def env(*names: str, default: str = "") -> str:
     return default
 
 
+# 수집 결과의 파일 사본 (폴더 이름은 처음 전체 수집 때 정한 것을 그대로 쓴다)
+CRAWL_BACKUP_DIR = Path(
+    env("CRAWL_BACKUP_DIR")
+    or DATA_DIR / "pipeline_runs" / "saramin_only_full_002" / "postgresql_payload"
+)
+
+
 def env_flag(name: str) -> bool:
     return env(name).lower() in {"1", "true", "yes", "on"}
 
@@ -55,7 +64,7 @@ def env_number(name: str, default: float) -> float:
     try:
         return float(raw)
     except ValueError as exc:
-        raise RuntimeError(f"{name}은(는) 숫자여야 합니다") from exc
+        raise SettingError(f"{name}은(는) 숫자여야 합니다") from exc
 
 
 @dataclass(frozen=True)
@@ -88,7 +97,7 @@ def role_user(role: str) -> str:
 def role_password(role: str) -> str:
     password = env(*ROLES[role].password_keys)
     if not password:
-        raise RuntimeError(
+        raise SettingError(
             "DB 비밀번호가 없습니다. 저장소 루트의 .env에 POSTGRES_PASSWORD를 설정하세요."
         )
     return password
@@ -107,7 +116,7 @@ def connect(
 ) -> psycopg2.extensions.connection:
     port = env("POSTGRES_PORT", "DB_PORT", default="5432")
     if not port.isdigit():
-        raise RuntimeError("POSTGRES_PORT는 숫자여야 합니다")
+        raise SettingError("POSTGRES_PORT는 숫자여야 합니다")
     connection = psycopg2.connect(
         host=env("POSTGRES_HOST", "DB_HOST", default="127.0.0.1"),
         port=int(port),
@@ -127,6 +136,6 @@ def service_key(explicit: str | None = None) -> str:
     """공공데이터포털 서비스 키 (금융위 기업·재무 + 국세청 상태조회 공용)."""
     value = (explicit or "").strip() or env("API_SERVICE_KEY")
     if not value:
-        raise RuntimeError("공공데이터포털 키가 없습니다. .env에 API_SERVICE_KEY를 설정하세요.")
+        raise SettingError("공공데이터포털 키가 없습니다. .env에 API_SERVICE_KEY를 설정하세요.")
     # 포털은 키를 원문과 URL 인코딩본 두 가지로 준다. 요청할 때 한 번 인코딩되므로 원문으로 맞춘다.
     return unquote(value) if "%" in value else value

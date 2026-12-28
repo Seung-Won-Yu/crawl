@@ -7,7 +7,7 @@
   python run_pipeline_from_db.py                              # 전체 재수집
 
 진행 상태는 <실행 폴더>/state.json, 로그는 pipeline.log에 남는다.
-단계(phase): starting → selecting → crawling → done | failed | stopped
+단계(phase): starting → selecting → crawling (→ stopping) → done | failed | stopped
 """
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def run_lanes(
     commands: list[list[str]],
     proxies: list[str],
     log: Callable[[str], None],
-    on_tick: Callable[[], None],
+    on_tick: Callable[..., None],
 ) -> None:
     """레인을 동시에 돌리고 출력을 [laneN]을 붙여 한 로그로 모은다. 실패한 레인이 있으면 예외."""
     processes: list[subprocess.Popen[str]] = []
@@ -149,6 +149,9 @@ def run_lanes(
         while any(process.poll() is None for process in processes):
             on_tick()
             time.sleep(HEARTBEAT_SECONDS)
+    except KeyboardInterrupt:
+        on_tick(phase="stopping")
+        raise
     finally:
         # 중지 요청이나 예외로 빠져나갈 때 레인이 끝난 기업을 저장할 시간을 준다
         for process in processes:
@@ -212,7 +215,11 @@ def run(args: argparse.Namespace, state: RunState, run_dir: Path, log: Callable[
 
     state.update(phase="crawling", lanes=len(commands))
     files = [run_dir / f"progress-{index}.json" for index in range(len(commands))]
-    run_lanes(commands, proxies, log, on_tick=lambda: state.update(progress=combine(files)))
+
+    def on_tick(**fields: Any) -> None:
+        state.update(progress=combine(files), **fields)
+
+    run_lanes(commands, proxies, log, on_tick)
 
 
 def main() -> int:
