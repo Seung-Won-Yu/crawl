@@ -8,10 +8,11 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import random
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -180,7 +181,7 @@ def generate(folder: Path) -> None:
         db.reset()
         with closing(db.connect_admin()) as connection:
             fill(connection)
-            with connection, connection.cursor() as cursor:
+            with connection, connection.cursor() as cursor, redirect_stdout(io.StringIO()):
                 load_financial_postgres.rebuild_summary_tables(cursor)
         with closing(facets.connect()) as connection:
             facets.sync_facets(connection, log=lambda *_: None)
