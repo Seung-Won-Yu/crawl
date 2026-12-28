@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Database,
   Loader2,
@@ -8,14 +7,13 @@ import {
   RefreshCw,
   ScrollText,
   Square,
-  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 import { PipelineProgress } from "@/components/PipelineProgress";
+import { ErrorNote, LOG_CLASS, LockedNotice, PhaseBadge, SectionCard } from "@/components/RunCard";
 import { isStatic } from "@/lib/data-source";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import {
@@ -27,16 +25,6 @@ import {
 } from "@/lib/pipeline";
 
 /* 데이터 수집을 실행·중지하고 진행 상황을 보는 화면 (서버의 /api/pipeline/*) */
-
-const PHASE_META: Record<string, { label: string; color: string; busy?: boolean }> = {
-  starting: { label: "준비 중", color: "var(--viz-blue)", busy: true },
-  selecting: { label: "수집 대상 조회", color: "var(--viz-blue)", busy: true },
-  crawling: { label: "수집 중", color: "var(--viz-blue)", busy: true },
-  stopping: { label: "멈추는 중", color: "var(--status-warning)", busy: true },
-  done: { label: "완료", color: "var(--status-good)" },
-  failed: { label: "실패", color: "var(--status-critical)" },
-  stopped: { label: "중단됨", color: "var(--status-warning)" },
-};
 
 function elapsed(run: PipelineRun) {
   const end = run.finished_at ?? (run.running && !isStatic ? undefined : run.updated_at);
@@ -51,76 +39,12 @@ function runModeLabel(run: PipelineRun) {
   return scope;
 }
 
-function PhaseBadge({ phase }: { phase?: string }) {
-  const meta = PHASE_META[phase ?? ""] ?? { label: phase || "알 수 없음", color: "var(--ink-muted)" };
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
-      style={{
-        color: meta.color,
-        borderColor: `color-mix(in srgb, ${meta.color} 40%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${meta.color} 10%, transparent)`,
-      }}
-    >
-      {meta.busy ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-      ) : phase === "done" ? (
-        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-      ) : phase === "failed" ? (
-        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-      ) : (
-        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-      )}
-      {meta.label}
-    </span>
-  );
-}
-
 function MetaRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline gap-3 text-[13px]">
       <dt className="w-[76px] shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 flex-1 tabular-nums">{children}</dd>
     </div>
-  );
-}
-
-function SectionCard({
-  color,
-  icon,
-  title,
-  right,
-  children,
-  className,
-}: {
-  color: string;
-  icon: ReactNode;
-  title: string;
-  right?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section
-      className={cn("relative overflow-hidden rounded-lg border bg-card shadow-sm", className)}
-      style={{ borderColor: `color-mix(in srgb, ${color} 30%, hsl(var(--border)))` }}
-    >
-      <span className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: color }} aria-hidden="true" />
-      <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
-        <span className="flex items-center gap-2.5">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{ backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`, color }}
-            aria-hidden="true"
-          >
-            {icon}
-          </span>
-          <span className="text-sm font-semibold">{title}</span>
-        </span>
-        {right}
-      </div>
-      <div className="px-4 pb-4">{children}</div>
-    </section>
   );
 }
 
@@ -192,20 +116,7 @@ export function PipelinePage() {
   return (
     <div className="flex flex-col gap-4">
       {lockedReason && (
-        <p
-          className="flex items-start gap-2.5 rounded-lg border px-4 py-3 text-[13px]"
-          style={{
-            borderColor: "color-mix(in srgb, var(--status-warning) 42%, hsl(var(--border)))",
-            backgroundColor: "color-mix(in srgb, var(--status-warning) 8%, hsl(var(--card)))",
-          }}
-        >
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0"
-            style={{ color: "var(--status-warning)" }}
-            aria-hidden="true"
-          />
-          {lockedReason}
-        </p>
+        <LockedNotice>{lockedReason}</LockedNotice>
       )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
@@ -249,18 +160,7 @@ export function PipelinePage() {
 
                 <PipelineProgress run={current} />
 
-                {current.error && (
-                  <p
-                    className="flex items-start gap-1.5 rounded-md px-3 py-2 text-[12.5px] font-medium"
-                    style={{
-                      color: "var(--status-critical)",
-                      backgroundColor: "color-mix(in srgb, var(--status-critical) 9%, transparent)",
-                    }}
-                  >
-                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {current.error}
-                  </p>
-                )}
+                {current.error && <ErrorNote>{current.error}</ErrorNote>}
 
                 {current.phase === "done" && (
                   <div
@@ -289,7 +189,7 @@ export function PipelinePage() {
           <SectionCard color="var(--viz-violet)" icon={<ScrollText className="h-4 w-4" />} title="실행 로그">
             <pre
               ref={logRef}
-              className="h-[260px] overflow-auto rounded-md border bg-[#0b1120] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-slate-300"
+              className={`h-[260px] ${LOG_CLASS}`}
             >
               {current?.log_tail?.trimEnd() ||
                 (locked && current ? "로그는 서버를 켠 컴퓨터에서만 보입니다." : "로그가 없습니다.")}

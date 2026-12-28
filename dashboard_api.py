@@ -3,7 +3,8 @@
 
   python -m uvicorn dashboard_api:app --host 127.0.0.1 --port 8000
 
-조회는 dashboard/queries.py, 수집 실행·중지는 dashboard/pipeline_control.py가 맡는다.
+조회는 dashboard/queries.py, 연결 설정은 dashboard/settings.py, 수집과 자료 준비의
+실행·중지는 dashboard/pipeline_control.py가 맡는다.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import psycopg2
@@ -26,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from common import config
-from dashboard import queries
+from dashboard import queries, settings
 from dashboard.facets import connect as connect_facets
 from dashboard.facets import sync_facets
 from dashboard.pipeline_control import PipelineControl, PipelineError
@@ -49,9 +50,9 @@ pipeline = PipelineControl()
 def database_unavailable(_: Request, exc: Exception) -> JSONResponse:
     # 자세한 이유는 서버 로그에만 남긴다 (접속 정보가 섞여 있을 수 있다)
     print(f"[db] {type(exc).__name__}: {exc}", file=sys.stderr)
-    detail = "DB에 연결할 수 없습니다. PostgreSQL이 켜져 있는지와 .env의 접속 정보를 확인하세요."
+    detail = "DB에 연결할 수 없습니다. PostgreSQL이 켜져 있는지와 '연결 설정'의 DB 정보를 확인하세요."
     if isinstance(exc, psycopg2.errors.UndefinedTable):
-        detail = "DB에 테이블이 없습니다. python restore_local_database.py --apply 를 먼저 실행하세요."
+        detail = "DB에 테이블이 없습니다. '연결 설정'에서 'DB 준비'를 먼저 실행하세요."
     return JSONResponse({"detail": detail}, status_code=503)
 
 
@@ -112,6 +113,10 @@ class Cached:
                 self._value = self.load()
                 self._expires_at = time.monotonic() + self.seconds
             return self._value
+
+    def forget(self) -> None:
+        with self._lock:
+            self._value = None
 
 
 def load_stats() -> dict[str, Any]:
@@ -211,9 +216,7 @@ def forwarded_from_elsewhere(request: Request) -> bool:
     return not all(map(is_this_computer, [*clients, *hosts]))
 
 
-def can_control_pipeline(request: Request) -> bool:
-    if config.env_flag("DASHBOARD_ALLOW_REMOTE_PIPELINE"):
-        return True
+def from_this_computer(request: Request) -> bool:
     origin = request.headers.get("origin")
     return (
         request.client is not None
@@ -222,6 +225,10 @@ def can_control_pipeline(request: Request) -> bool:
         and (origin is None or is_this_computer(urlsplit(origin).hostname))
         and not forwarded_from_elsewhere(request)
     )
+
+
+def can_control_pipeline(request: Request) -> bool:
+    return config.env_flag("DASHBOARD_ALLOW_REMOTE_PIPELINE") or from_this_computer(request)
 
 
 def require_control(request: Request) -> None:
@@ -263,6 +270,93 @@ def pipeline_run(options: PipelineRunRequest) -> JSONResponse:
 def pipeline_stop() -> JSONResponse:
     try:
         return JSONResponse({"stopping": pipeline.stop()})
+    except PipelineError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# ── 연결 설정과 자료 준비 ──
+#
+# 비밀번호와 키를 다루므로 DASHBOARD_ALLOW_REMOTE_PIPELINE과 상관없이 이 컴퓨터에서만 된다.
+
+
+def require_this_computer(request: Request) -> None:
+    if not from_this_computer(request):
+        raise HTTPException(
+            status_code=403,
+            detail="연결 설정은 서버를 켠 컴퓨터에서 http://127.0.0.1 주소로 접속했을 때만 볼 수 있습니다.",
+        )
+
+
+this_computer_only = [Depends(require_this_computer)]
+
+
+class SettingsRequest(BaseModel):
+    """빈 값은 그대로 둔다는 뜻이다."""
+
+    host: str = ""
+    port: str = ""
+    database: str = ""
+    password: str = ""
+    api_key: str = ""
+
+
+class PrepareRequest(BaseModel):
+    step: Literal["database", "companies", "finance"]
+    reset_passwords: bool = False
+
+
+@app.get("/api/settings", dependencies=this_computer_only)
+def read_settings() -> JSONResponse:
+    return JSONResponse(settings.current())
+
+
+@app.post("/api/settings", dependencies=this_computer_only)
+def save_settings(values: SettingsRequest) -> JSONResponse:
+    try:
+        settings.save(values.model_dump())
+    except config.SettingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f".env 파일에 쓰지 못했습니다 ({exc.strerror})") from exc
+    stats_cache.forget()
+    return JSONResponse(settings.current())
+
+
+@app.get("/api/settings/database", dependencies=this_computer_only)
+def check_database() -> JSONResponse:
+    return JSONResponse(settings.check_database())
+
+
+@app.post("/api/settings/check-key", dependencies=this_computer_only)
+def check_api_key() -> JSONResponse:
+    try:
+        return JSONResponse({"services": settings.check_api_key()})
+    except config.SettingError as exc:
+        raise HTTPException(status_code=400, detail="먼저 API 키를 입력하세요") from exc
+
+
+@app.get("/api/prepare/status", dependencies=this_computer_only)
+def prepare_status() -> JSONResponse:
+    current = pipeline.status("prepare")["current"]
+    if current:
+        current["log_tail"] = pipeline.log_tail(current["run_id"])
+    crawling = pipeline.status()["running"]
+    return JSONResponse({"current": current, "steps": pipeline.steps(), "crawling": crawling})
+
+
+@app.post("/api/prepare/run", dependencies=this_computer_only)
+def prepare_run(options: PrepareRequest) -> JSONResponse:
+    try:
+        run_id = pipeline.prepare(options.step, reset_passwords=options.reset_passwords)
+    except PipelineError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return JSONResponse({"run_id": run_id})
+
+
+@app.post("/api/prepare/stop", dependencies=this_computer_only)
+def prepare_stop() -> JSONResponse:
+    try:
+        return JSONResponse({"stopping": pipeline.stop("prepare")})
     except PipelineError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

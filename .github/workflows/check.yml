@@ -27,6 +27,40 @@ jobs:
       - run: test -x /usr/lib/postgresql/16/bin/initdb
       - run: python -m unittest discover -s tests -t .
 
+  # 주로 쓰는 컴퓨터가 Windows다. 중지·파일 쓰기·시작 파일은 운영체제마다 다르게 움직인다
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt
+      - name: 이미 깔려 있는 PostgreSQL 쓰기
+        run: |
+          "$env:PGBIN" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$env:PGBIN\initdb.exe" --version
+      - run: python -m unittest discover -s tests -t .
+      - name: start.bat으로 설치부터 켜기까지
+        env:
+          PYXIS_NO_BROWSER: "1"
+        run: |
+          Start-Process cmd -ArgumentList '/c "start.bat > start.log 2>&1"'
+          $ok = $false
+          foreach ($i in 1..240) {
+            try { if ((Invoke-WebRequest http://127.0.0.1:8000/ -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch { }
+            Start-Sleep 2
+          }
+          Get-Content start.log -Encoding utf8
+          if (-not $ok) { exit 1 }
+
   dashboard:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

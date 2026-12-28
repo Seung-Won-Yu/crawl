@@ -36,6 +36,14 @@ export function AppHeader({
   /** 페이지 스크롤 진행률(0~1) — 헤더 하단 라인이 이만큼 채워진다 */
   const [progress, setProgress] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  // 휴대폰에서는 메뉴가 옆으로 넘어가므로 지금 화면의 메뉴가 보이게 한다
+  useEffect(() => {
+    navRef.current
+      ?.querySelector("[aria-current]")
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [active]);
 
   // 스크롤하면 헤더가 본문 위로 떠 보이도록 그림자를 강화
   useEffect(() => {
@@ -96,7 +104,7 @@ export function AppHeader({
             aria-label="Pyxis 홈"
           >
             <PyxisLogo className="h-[46px] w-[46px] shrink-0 sm:h-[56px] sm:w-[56px] lg:h-[66px] lg:w-[66px] drop-shadow-[0_2px_14px_rgba(59,130,246,0.45)] transition-transform duration-300 group-hover:scale-[1.04]" />
-            <span className="flex items-baseline gap-3">
+            <span className="flex items-baseline gap-3 max-sm:hidden">
               <span className="text-[25px] font-bold leading-none tracking-[-0.01em] text-white sm:text-[30px] lg:text-[36px]">
                 Pyxis
               </span>
@@ -110,6 +118,7 @@ export function AppHeader({
 
           {/* 주 메뉴 */}
           <nav
+            ref={navRef}
             className="no-scrollbar -mx-1 flex h-full min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto px-1 max-md:flex-1"
             aria-label="주 메뉴"
           >
@@ -122,7 +131,7 @@ export function AppHeader({
                   onClick={() => onNavigate(item.view)}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "group relative flex h-full shrink-0 items-center px-3.5 text-[19px] transition-colors lg:px-4 xl:px-5 xl:text-[20px] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--viz-blue)]",
+                    "group relative flex h-full shrink-0 items-center px-3.5 text-[19px] transition-colors max-sm:px-3 max-sm:text-[16px] lg:px-4 xl:px-5 xl:text-[20px] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--viz-blue)]",
                     isActive
                       ? "font-semibold text-white"
                       : "font-medium text-slate-400 hover:text-white",
@@ -146,7 +155,7 @@ export function AppHeader({
           {/* 우측 — 검색 / 수집 기준 / 테마.
               min-w-0 + flex-1로 남는 폭을 흡수하므로 메뉴를 밀어내지 않는다. */}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-            <div className="relative hidden min-w-0 max-w-[340px] flex-1 md:block">
+            <div className="relative hidden min-w-0 max-w-[340px] flex-1 lg:block">
               <Search
                 className="pointer-events-none absolute left-3.5 top-1/2 h-[20px] w-[20px] -translate-y-1/2 text-slate-400"
                 aria-hidden="true"

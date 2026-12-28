@@ -105,11 +105,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Discard an incomplete raw staging load and start from page 1.",
     )
-    parser.add_argument(
-        "--allow-reset-crawler-data",
-        action="store_true",
-        help="Allow preprocessing to clear companies/contacts when they contain rows.",
-    )
     return parser.parse_args()
 
 
@@ -285,7 +280,21 @@ def swap_staging_into_raws(connection, expected_rows: int) -> None:
         raise
 
 
+class ListChanged(RuntimeError):
+    """받는 도중 전체 건수가 바뀌었다. 앞뒤 쪽이 서로 어긋나 처음부터 다시 받아야 한다."""
+
+
 def rebuild_raws(args: argparse.Namespace) -> bool:
+    try:
+        return download_raws(args)
+    except ListChanged as exc:
+        # 며칠 전에 끊긴 것을 이어받을 때 흔하다. 한 번만 스스로 다시 시작한다.
+        print(f"{exc} 처음부터 다시 받습니다.", flush=True)
+        args.restart_raw = True
+        return download_raws(args)
+
+
+def download_raws(args: argparse.Namespace) -> bool:
     key = config.service_key()
 
     def fetch(page: int):
@@ -305,7 +314,6 @@ def rebuild_raws(args: argparse.Namespace) -> bool:
             pages.add(1)
             saved_page_size = args.raw_page_size
             fetched_this_run = 1
-            print(f"raw page saved: 1 ({len(items):,} rows)")
 
         if saved_page_size != args.raw_page_size:
             raise RuntimeError(
@@ -318,30 +326,30 @@ def rebuild_raws(args: argparse.Namespace) -> bool:
             missing_pages = missing_pages[: max(args.max_raw_pages - fetched_this_run, 0)]
 
         print(
-            f"raw rebuild: total={total_count:,}, pages={total_pages:,}, "
-            f"already_done={len(pages):,}, fetching_now={len(missing_pages):,}"
+            f"기업 목록: 전체 {total_count:,}건 {total_pages:,}쪽, 이미 받은 {len(pages):,}쪽, "
+            f"이번에 받을 {len(missing_pages):,}쪽",
+            flush=True,
         )
         results = public_api.run_bounded(fetch, missing_pages, args.raw_workers)
         for completed, (page, response_total, items) in enumerate(results, start=1):
             if response_total != total_count:
-                raise RuntimeError(
-                    f"page {page}: 받는 도중 전체 건수가 {total_count:,}에서 {response_total:,}(으)로 "
-                    "바뀌었습니다. --restart-raw로 처음부터 다시 받으세요."
+                raise ListChanged(
+                    f"{page}쪽: 받는 도중 전체 건수가 {total_count:,}에서 {response_total:,}(으)로 바뀌었습니다."
                 )
             insert_raw_page(connection, page, args.raw_page_size, total_count, items)
             if completed % 10 == 0 or completed == len(missing_pages):
-                print(f"raw progress: {len(pages) + completed:,}/{total_pages:,} pages", flush=True)
+                print(f"진행: 기업 목록 받기 {len(pages) + completed:,}/{total_pages:,}쪽", flush=True)
 
         pages, _, _, staging_rows, recorded_rows = staging_state(connection)
         if len(pages) != total_pages or staging_rows != total_count:
             print(
-                f"raw staging incomplete: pages={len(pages):,}/{total_pages:,}, "
-                f"rows={recorded_rows:,}/{total_count:,}; rerun to resume"
+                f"아직 다 받지 못했습니다: {len(pages):,}/{total_pages:,}쪽, "
+                f"{recorded_rows:,}/{total_count:,}건. 다시 실행하면 이어서 받습니다"
             )
             return False
 
         swap_staging_into_raws(connection, total_count)
-        print(f"raws rebuild complete: {total_count:,} rows")
+        print(f"기업 목록 받기 끝: {total_count:,}건")
         return True
     finally:
         connection.close()
@@ -392,58 +400,33 @@ def report_preprocess_quality(connection) -> None:
             print(f"  quality: {label}: {int(cursor.fetchone()[0]):,}")
 
 
-def rebuild_preprocessed(args: argparse.Namespace) -> int:
+def rebuild_preprocessed() -> int:
+    """원천에서 기업 목록을 새로 만들어 기존 목록에 덮어쓴다. 모아 둔 연락처는 그대로 둔다."""
     connection = connect()
     try:
         with connection.cursor() as cursor:
             raw_count = table_count(cursor, "raws")
             if raw_count == 0:
-                raise RuntimeError("raws is empty; complete the raw stage first")
-            company_count = table_count(cursor, "companies")
-            contact_count = table_count(cursor, "contacts")
-            if (company_count or contact_count) and not args.allow_reset_crawler_data:
-                raise RuntimeError(
-                    "companies/contacts contain data; rerun with --allow-reset-crawler-data "
-                    "only after confirming that crawler data may be cleared"
-                )
+                raise RuntimeError("받아 둔 원천 자료(raws)가 없습니다. raw 단계를 먼저 끝내세요")
+            before = table_count(cursor, "preprocessed")
             ensure_preprocessed_extra_columns(cursor)
-            # 기존 국세청 상태를 (crno, bzno)로 보관했다가 재구축 후 복원한다.
-            # 폐업 확정분 63만 건을 재구축 때마다 다시 조회하지 않기 위함이다.
-            if table_count(cursor, "company_status"):
-                cursor.execute("DROP TABLE IF EXISTS public._company_status_prev")
-                cursor.execute(
-                    "CREATE TABLE public._company_status_prev AS "
-                    "SELECT s.crno, s.status, s.checked_at, p.bzno "
-                    "FROM public.company_status s "
-                    "JOIN public.preprocessed p ON p.crno = s.crno"
-                )
-            cursor.execute(
-                "TRUNCATE TABLE public.contacts, public.companies, public.company_status, "
-                "public.profit_status, public.preprocessed"
-            )
-            cursor.execute(preprocess_sql.PREPROCESS_SQL)
-            inserted = cursor.rowcount
-            restored = 0
-            cursor.execute("SELECT to_regclass('public._company_status_prev')")
-            if cursor.fetchone()[0] is not None:
-                # crno와 bzno가 모두 그대로인 기업만 이월 — bzno가 바뀐(복구된)
-                # 기업은 status 스테이지에서 새로 조회된다.
-                cursor.execute(
-                    "INSERT INTO public.company_status (crno, status, checked_at) "
-                    "SELECT v.crno, v.status, v.checked_at "
-                    "FROM public._company_status_prev v "
-                    "JOIN public.preprocessed p ON p.crno = v.crno "
-                    "AND COALESCE(p.bzno, '') = COALESCE(v.bzno, '')"
-                )
-                restored = cursor.rowcount
-                cursor.execute("DROP TABLE public._company_status_prev")
+            cursor.execute(preprocess_sql.NEW_LIST_SQL)
+            cursor.execute(preprocess_sql.FORGET_CHANGED_STATUS_SQL)
+            rechecked = cursor.rowcount
+            cursor.execute(preprocess_sql.UPSERT_LIST_SQL)
+            listed = cursor.rowcount
+            cursor.execute(preprocess_sql.DELETE_GONE_SQL)
+            removed = cursor.rowcount
+            total = table_count(cursor, "preprocessed")
         connection.commit()
         print(
-            f"preprocessed rebuild complete: {inserted:,} rows from {raw_count:,} raw rows "
-            f"(company_status carried over: {restored:,})"
+            f"기업 목록 정리: {listed:,}개 (새 기업 {total + removed - before:,}, 목록에서 빠진 기업 {removed:,}, "
+            f"사업자번호가 바뀌어 상태를 다시 볼 기업 {rechecked:,})"
         )
+        if total > listed:
+            print(f"  목록에서 빠졌지만 연락처가 있어 남긴 기업 {total - listed:,}개")
         report_preprocess_quality(connection)
-        return inserted
+        return listed
     except Exception:
         connection.rollback()
         raise
@@ -458,7 +441,7 @@ def rebuild_profit_status() -> int:
             cursor.execute(preprocess_sql.PROFIT_SQL)
             inserted = cursor.rowcount
         connection.commit()
-        print(f"profit_status rebuild complete: {inserted:,} rows")
+        print(f"영리 여부 판정: {inserted:,}개")
         return inserted
     except Exception:
         connection.rollback()
@@ -598,8 +581,8 @@ def update_statuses(
             batches_done += 1
             rows_done += len(rows)
             if batches_done % 20 == 0:
-                print(f"{label} progress: batches={batches_done:,}, rows={rows_done:,}/{total:,}", flush=True)
-    print(f"{label} saved this run: batches={batches_done:,}, rows={rows_done:,}")
+                print(f"진행: {label} {rows_done:,}/{total:,}개", flush=True)
+    print(f"{label} 끝: 이번에 {rows_done:,}개", flush=True)
 
 
 def rebuild_company_status(args: argparse.Namespace) -> bool:
@@ -607,17 +590,15 @@ def rebuild_company_status(args: argparse.Namespace) -> bool:
     try:
         seeded = seed_missing_bzno_status(connection)
         total = count_pending_status(connection)
-        print(f"company_status: no_bzno_seeded={seeded:,}, pending_api_rows={total:,}")
+        print(f"영업 상태: 처음 확인할 기업 {total:,}개, 사업자번호가 없는 기업 {seeded:,}개", flush=True)
         update_statuses(
             connection,
             args,
-            label="company_status",
+            label="영업 상태 확인",
             next_rows=lambda limit: pending_status_rows(connection, limit),
             total=total,
         )
-        remaining = count_pending_status(connection)
-        print(f"company_status remaining={remaining:,}")
-        return remaining == 0
+        return count_pending_status(connection) == 0
     finally:
         connection.close()
 
@@ -627,20 +608,15 @@ def refresh_company_status(args: argparse.Namespace) -> bool:
     connection = connect()
     try:
         total = count_pending_refresh(connection, args.refresh_days)
-        print(
-            f"status refresh: eligible={total:,} "
-            f"(older than {args.refresh_days} days, statuses={REFRESH_ELIGIBLE_STATUSES})"
-        )
+        print(f"영업 상태: 확인한 지 {args.refresh_days}일이 넘어 다시 볼 기업 {total:,}개", flush=True)
         update_statuses(
             connection,
             args,
-            label="status refresh",
+            label="오래된 상태 다시 확인",
             next_rows=lambda limit: pending_refresh_rows(connection, args.refresh_days, limit),
             total=total,
         )
-        remaining = count_pending_refresh(connection, args.refresh_days)
-        print(f"status refresh remaining={remaining:,}")
-        return remaining == 0
+        return count_pending_refresh(connection, args.refresh_days) == 0
     finally:
         connection.close()
 
@@ -666,7 +642,7 @@ def print_counts() -> None:
             values = []
             for table in ("raws", "preprocessed", "profit_status", "company_status"):
                 values.append(f"{table}={table_count(cursor, table):,}")
-        print("final counts: " + ", ".join(values))
+        print("현재 건수: " + ", ".join(values))
     finally:
         connection.close()
 
@@ -679,16 +655,16 @@ def main() -> int:
     if "raw" in stages and not rebuild_raws(args):
         return 2
     if "preprocess" in stages:
-        rebuild_preprocessed(args)
+        rebuild_preprocessed()
     if "profit" in stages:
         rebuild_profit_status()
     if "status" in stages and not rebuild_company_status(args):
-        print("company_status is incomplete; rerun the status stage to resume")
         print_counts()
+        print("영업 상태를 아직 다 확인하지 못했습니다. 다시 실행하면 이어집니다")
         return 2
     if "refresh" in stages and not refresh_company_status(args):
-        print("status refresh is incomplete; rerun the refresh stage to resume")
         print_counts()
+        print("오래된 상태를 아직 다 확인하지 못했습니다. 다시 실행하면 이어집니다")
         return 2
 
     print_counts()

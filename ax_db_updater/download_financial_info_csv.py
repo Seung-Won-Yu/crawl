@@ -24,6 +24,8 @@ OPERATIONS = {
     "getIncoStat_V2": "income_statement",
 }
 
+LABELS = {"summary": "요약 재무제표", "balance_sheet": "재무상태표", "income_statement": "손익계산서"}
+
 CSV_COLUMNS = (
     "statement_type",
     "basDt",
@@ -91,7 +93,8 @@ def download_operation(
     total_pages = math.ceil(total_count / page_size)
     writer.writerows(csv_row(statement_type, item) for item in first_rows)
     written = len(first_rows)
-    print(f"{statement_type}: total={total_count:,}, pages={total_pages:,}", flush=True)
+    label = LABELS[statement_type]
+    print(f"{label}: 전체 {total_count:,}건 {total_pages:,}쪽", flush=True)
 
     results = public_api.run_bounded(fetch, range(2, total_pages + 1), workers)
     for completed, (page, response_total, rows) in enumerate(results, start=2):
@@ -103,11 +106,7 @@ def download_operation(
         writer.writerows(csv_row(statement_type, item) for item in rows)
         written += len(rows)
         if completed % 20 == 0 or completed == total_pages:
-            print(
-                f"{statement_type}: pages={completed:,}/{total_pages:,}, "
-                f"saved={written:,}/{total_count:,}",
-                flush=True,
-            )
+            print(f"진행: {label} 받기 {completed:,}/{total_pages:,}쪽", flush=True)
 
     if written != total_count:
         raise RuntimeError(
@@ -144,13 +143,10 @@ def main() -> int:
                 )
         part_path.replace(output_path)
     except Exception:
-        print(f"incomplete output kept at: {part_path}")
+        print(f"받다 만 파일: {part_path}")
         raise
 
-    print(f"saved={output_path}")
-    print(f"rows={sum(counts.values()):,}")
-    for name, count in counts.items():
-        print(f"{name}={count:,}")
+    print(f"재무 받기 끝: {sum(counts.values()):,}건 → {output_path}")
     return 0
 
 
