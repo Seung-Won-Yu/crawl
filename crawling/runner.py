@@ -12,8 +12,9 @@ import argparse
 import signal
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,23 @@ def save(results: list[CompanyResult], folder: Path) -> tuple[int, int]:
     return len(companies), len(contacts)
 
 
+@contextmanager
+def stop_later() -> Iterator[None]:
+    """이 안에서 온 중지 요청은 끝난 뒤에 처리한다. 저장이 반만 되는 것을 막는다."""
+    requests: list[int] = []
+    previous = {
+        name: signal.signal(name, lambda number, _: requests.append(number))
+        for name in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        yield
+    finally:
+        for name, handler in previous.items():
+            signal.signal(name, handler)
+        if requests:
+            raise KeyboardInterrupt
+
+
 def crawl_group(
     executor: ThreadPoolExecutor,
     crawler: Crawler,
@@ -163,11 +181,12 @@ def crawl_group(
                 raise SourceDown(reason)
     finally:
         # 도중에 멈춰도 이미 끝난 기업은 저장하고 나간다
-        companies, contacts = save(finished, folder)
-        progress.saved += companies
-        progress.contacts += contacts
-        progress.write()
-        print(f"저장: 기업 {companies}개, 연락처 {contacts}개", flush=True)
+        with stop_later():
+            companies, contacts = save(finished, folder)
+            progress.saved += companies
+            progress.contacts += contacts
+            progress.write()
+            print(f"저장: 기업 {companies}개, 연락처 {contacts}개", flush=True)
 
 
 def run(args: argparse.Namespace) -> int:

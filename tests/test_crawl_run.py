@@ -4,7 +4,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -167,6 +169,21 @@ class RunTest(unittest.TestCase):
             code, state = self.crawl()
         self.assertEqual((code, state["saved"]), (runner.EXIT_STOPPED, 3))
         self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(3,)])
+
+    def test_stop_while_saving_waits_for_the_save(self) -> None:
+        real = backup.write_company
+
+        def stop_during_first(*args: Any) -> None:
+            if not list(self.folder.glob("backup/**/*.json")):
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.01)  # 신호를 받을 틈
+            real(*args)
+
+        with mock.patch.object(backup, "write_company", stop_during_first):
+            code, state = self.crawl("--group-size", "4", "--group-pause", "0")
+        self.assertEqual((code, state["saved"]), (130, 4))
+        self.assertEqual(self.rows("SELECT count(*) FROM companies"), [(4,)])
+        self.assertEqual(len(backup.read_all(self.folder / "backup")[0]), 4)
 
 
 class ProgressTest(unittest.TestCase):
