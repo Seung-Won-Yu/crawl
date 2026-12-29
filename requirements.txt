@@ -9,7 +9,7 @@ python-dotenv>=1,<2
 # 대시보드
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
-# 지금 쓰는 코드에서는 부르지 않는다 (pandas·numpy는 ax_db_updater/modules의 예전 코드용).
+# 지금 쓰는 코드에서는 부르지 않는다.
 # 시험에 필요한 httpx2가 openai를 따라 설치되므로, openai를 뺄 때는 httpx2를 따로 적는다.
 openai
 pandas>=2.2,<3
