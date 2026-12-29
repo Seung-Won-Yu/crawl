@@ -24,7 +24,7 @@ VENV = ROOT / ".venv"
 SCREEN = ROOT / "dashboard_src"
 WINDOWS = sys.platform == "win32"
 VENV_PYTHON = VENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
-PYTHONS = ((3, 12), (3, 11))  # requirements.txt의 numpy 1.26이 3.13부터는 바로 설치되지 않는다
+PYTHONS = ((3, 12), (3, 11))  # 3.13 이상은 아직 확인하지 않았다
 NODE_NEEDED = (20, 19)
 PORT = int(os.environ.get("PYXIS_PORT", "8000"))
 ADDRESS = "http://127.0.0.1:{}".format(PORT)

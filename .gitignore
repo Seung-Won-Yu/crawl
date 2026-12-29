@@ -26,3 +26,6 @@ data/exports/
 
 # 정적 화면용으로 뽑은 실제 데이터
 dashboard_src/public/static-data/
+
+# 다른 컴퓨터로 옮길 때 뽑은 DB 파일 (연락처가 들어 있다)
+*.dump

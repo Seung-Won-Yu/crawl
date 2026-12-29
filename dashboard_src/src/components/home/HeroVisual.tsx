@@ -5,7 +5,7 @@ import { publicUrl } from "@/lib/data-source";
  * 히어로 배경 비주얼.
  * - 기본: 12초 루프 배경 영상 (H.264 mp4)
  * - 첫 프레임 포스터를 함께 깔아 디코딩 전에도 같은 그림이 보이게 한다
- * - 감속 모션 선호 / 재생 실패 / 파일 미제공(단일 파일 번들) → 정적 SVG 성좌
+ * - 감속 모션 선호 / 재생 실패 / 파일을 받지 못함 → 정적 SVG 성좌
  * - 히어로가 화면 밖으로 나가면 재생을 멈춰 CPU·배터리를 아낀다
  * ------------------------------------------------------------------------- */
 
@@ -54,7 +54,7 @@ export function HeroVisual() {
           playsInline
           preload="auto"
           poster={publicUrl(`hero/${HERO_POSTER}`)}
-          /* 파일을 못 받으면(단일 파일 번들 등) 정적 성좌로 내려간다 */
+          /* 파일을 못 받으면 정적 성좌로 내려간다 */
           onError={() => setUseVideo(false)}
         >
           <source src={publicUrl(`hero/${HERO_MP4}`)} type="video/mp4" />
@@ -93,7 +93,7 @@ function StaticStarField() {
           <stop offset="60%" stopColor="#8fa6d8" stopOpacity="0.06" />
           <stop offset="100%" stopColor="#7f96c8" stopOpacity="0" />
         </radialGradient>
-        {/* 은하 중심 방향의 온색 광휘 — 3D 씬의 황금 코어와 같은 위치 논리 */}
+        {/* 은하 중심 방향의 온색 광휘 */}
         <radialGradient id="pyx-warm-core" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#ffd8aa" stopOpacity="0.14" />
           <stop offset="55%" stopColor="#ffbe82" stopOpacity="0.05" />
@@ -141,7 +141,7 @@ function StaticStarField() {
 }
 
 /* ---------------- 정적 폴백 — 정보의 바다 속 나침반자리 ----------------
- * 3D 장면과 같은 회전·정렬 좌표를 SVG로 재현한다. 성좌선은 그리기 애니메이션,
+ * 성좌선은 그리기 애니메이션,
  * α별 나침반 링은 지연 페이드 인(pyx-fade)으로 "점등" 연출을 남긴다. */
 
 const PYXIS_STARS = [
@@ -157,7 +157,7 @@ const PYXIS_STARS = [
   { id: "lambda", x: 206, y: 475, r: 4.4 },
 ] as const;
 
-/** 모든 별을 차례로 잇는 순회 경로 — 3D 장면과 동일한 순서 */
+/** 모든 별을 차례로 잇는 순회 경로 */
 const CHAIN = [
   "beta", "alpha", "zeta", "gamma", "eta", "delta", "kappa", "theta", "lambda", "epsilon",
 ] as const;
@@ -202,8 +202,8 @@ function StaticPyxis() {
   return (
     <svg
       viewBox="0 0 900 560"
-      /* hero-float(무한 상하 이동)는 뺀다 — 회절 스파이크·별 코어 같은 작은 밝은 점이
-         계속 움직이면 서브픽셀 리샘플링으로 반짝여 보인다. 폴백은 완전 정지. */
+      /* 움직이지 않는다 — 회절 스파이크·별 코어 같은 작은 밝은 점이 계속 움직이면
+         서브픽셀 리샘플링으로 반짝여 보인다. */
       className="absolute inset-y-0 right-0 h-full w-full max-w-[980px] max-lg:left-1/2 max-lg:w-[820px] max-lg:max-w-none max-lg:-translate-x-1/2 max-lg:opacity-55 lg:left-auto"
       preserveAspectRatio="xMidYMid meet"
     >

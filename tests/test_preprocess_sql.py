@@ -5,8 +5,6 @@ import os
 import unittest
 from unittest import mock
 
-import psycopg2
-
 from payload import contact_quality
 from tests.support import pg
 from tests.test_contact_quality import PHONES

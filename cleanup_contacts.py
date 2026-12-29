@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 
 from psycopg2.extras import execute_values
 
@@ -49,6 +50,84 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+@dataclass
+class Plan:
+    """지울 행과 고쳐 쓸 행. samples는 이유별로 몇 개만 담는 예시다."""
+
+    delete_ids: list[int] = field(default_factory=list)
+    updates: list[tuple[int, str]] = field(default_factory=list)
+    reasons: Counter[str] = field(default_factory=Counter)
+    delete_samples: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    update_samples: list[str] = field(default_factory=list)
+
+
+def read_contacts(connection, types: tuple[str, ...]) -> list[tuple[int, str, str, str]]:
+    with connection.cursor(name="contacts_scan") as cursor:
+        cursor.itersize = 50_000
+        cursor.execute(
+            "SELECT contacts_id, crno, contact_type, contact_value "
+            "FROM public.contacts WHERE contact_type = ANY(%s) "
+            "ORDER BY contacts_id",
+            (list(types),),
+        )
+        return cursor.fetchall()
+
+
+def make_plan(rows: list[tuple[int, str, str, str]], samples: int) -> Plan:
+    plan = Plan()
+    existing = {(crno, ctype, value) for _, crno, ctype, value in rows}
+    for contacts_id, crno, ctype, value in rows:
+        cleaned = contact_quality.clean_contact_value(ctype, value)
+        if cleaned is None:
+            plan.delete_ids.append(contacts_id)
+            plan.reasons[ctype] += 1
+            if len(plan.delete_samples[ctype]) < samples:
+                plan.delete_samples[ctype].append(value)
+        elif cleaned == value:
+            continue
+        elif (crno, ctype, cleaned) in existing:
+            # 정규화 결과가 이미 존재 → 이 행은 중복이므로 삭제
+            plan.delete_ids.append(contacts_id)
+            plan.reasons[f"{ctype} (normalized duplicate)"] += 1
+        else:
+            existing.add((crno, ctype, cleaned))
+            plan.updates.append((contacts_id, cleaned))
+            if len(plan.update_samples) < samples:
+                plan.update_samples.append(f"{value!r} -> {cleaned!r}")
+    return plan
+
+
+def print_plan(plan: Plan) -> None:
+    print(f"delete candidates: {len(plan.delete_ids):,}")
+    for reason, count in plan.reasons.most_common():
+        print(f"  - {reason}: {count:,}")
+        for sample in plan.delete_samples.get(reason, []):
+            print(f"      {sample!r}")
+    print(f"normalize candidates: {len(plan.updates):,}")
+    for sample in plan.update_samples:
+        print(f"      {sample}")
+
+
+def apply_plan(connection, plan: Plan, *, normalize: bool, batch_size: int) -> None:
+    updates = plan.updates if normalize else []
+    with connection.cursor() as cursor:
+        for start in range(0, len(plan.delete_ids), batch_size):
+            cursor.execute(
+                "DELETE FROM public.contacts WHERE contacts_id = ANY(%s)",
+                (plan.delete_ids[start : start + batch_size],),
+            )
+        if updates:
+            execute_values(
+                cursor,
+                "UPDATE public.contacts AS c SET contact_value = v.val "
+                "FROM (VALUES %s) AS v(id, val) WHERE c.contacts_id = v.id",
+                updates,
+                page_size=batch_size,
+            )
+    connection.commit()
+    print(f"applied: deleted={len(plan.delete_ids):,} normalized={len(updates):,}")
+
+
 def main() -> int:
     args = parse_args()
     types = tuple(t.strip() for t in args.types.split(",") if t.strip())
@@ -58,80 +137,14 @@ def main() -> int:
 
     connection = config.connect("uploader", application_name="cleanup_contacts")
     try:
-        with connection.cursor(name="contacts_scan") as cursor:
-            cursor.itersize = 50_000
-            cursor.execute(
-                "SELECT contacts_id, crno, contact_type, contact_value "
-                "FROM public.contacts WHERE contact_type = ANY(%s) "
-                "ORDER BY contacts_id",
-                (list(types),),
-            )
-            rows = cursor.fetchall()
-
-        existing: set[tuple[str, str, str]] = {
-            (crno, ctype, value) for _, crno, ctype, value in rows
-        }
-        delete_ids: list[int] = []
-        delete_reasons: Counter[str] = Counter()
-        delete_samples: dict[str, list[str]] = defaultdict(list)
-        updates: list[tuple[int, str]] = []
-        update_samples: list[str] = []
-
-        for contacts_id, crno, ctype, value in rows:
-            cleaned = contact_quality.clean_contact_value(ctype, value)
-            if cleaned is None:
-                delete_ids.append(contacts_id)
-                delete_reasons[ctype] += 1
-                if len(delete_samples[ctype]) < args.samples:
-                    delete_samples[ctype].append(value)
-                continue
-            if cleaned == value:
-                continue
-            target_key = (crno, ctype, cleaned)
-            if target_key in existing:
-                # 정규화 결과가 이미 존재 → 이 행은 중복이므로 삭제
-                delete_ids.append(contacts_id)
-                delete_reasons[f"{ctype} (normalized duplicate)"] += 1
-                continue
-            existing.add(target_key)
-            updates.append((contacts_id, cleaned))
-            if len(update_samples) < args.samples:
-                update_samples.append(f"{value!r} -> {cleaned!r}")
-
-        total = len(rows)
-        print(f"scanned: {total:,} rows (types={','.join(types)})")
-        print(f"delete candidates: {len(delete_ids):,}")
-        for reason, count in delete_reasons.most_common():
-            print(f"  - {reason}: {count:,}")
-            for sample in delete_samples.get(reason, []):
-                print(f"      {sample!r}")
-        print(f"normalize candidates: {len(updates):,}")
-        for sample in update_samples:
-            print(f"      {sample}")
-
+        rows = read_contacts(connection, types)
+        print(f"scanned: {len(rows):,} rows (types={','.join(types)})")
+        plan = make_plan(rows, args.samples)
+        print_plan(plan)
         if not args.apply:
             print("\ndry-run only. rerun with --apply to execute.")
             return 0
-
-        with connection.cursor() as cursor:
-            for start in range(0, len(delete_ids), args.batch_size):
-                chunk = delete_ids[start : start + args.batch_size]
-                cursor.execute(
-                    "DELETE FROM public.contacts WHERE contacts_id = ANY(%s)",
-                    (chunk,),
-                )
-            normalized = 0
-            if updates and args.normalize:
-                execute_values(
-                    cursor,
-                    "UPDATE public.contacts AS c SET contact_value = v.val "
-                    "FROM (VALUES %s) AS v(id, val) WHERE c.contacts_id = v.id",
-                    updates,
-                    page_size=args.batch_size,
-                )
-                normalized = len(updates)
-        connection.commit()
-        print(f"applied: deleted={len(delete_ids):,} normalized={normalized:,}")
+        apply_plan(connection, plan, normalize=args.normalize, batch_size=args.batch_size)
         changed = facets.refresh_columns(facets.REFRESH_CONTACTS_SQL)
         print(f"dashboard list updated: {changed:,}")
         return 0

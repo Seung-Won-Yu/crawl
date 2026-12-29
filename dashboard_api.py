@@ -22,7 +22,7 @@ import psycopg2
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -37,11 +37,21 @@ STATS_CACHE_SECONDS = config.env_number("DASHBOARD_CACHE_SECONDS", 30)
 FACET_SYNC_SECONDS = config.env_number("DASHBOARD_FACET_SYNC_SECONDS", 30)
 MAX_PAGE_SIZE = 200
 
+
+class BuiltFiles(StaticFiles):
+    """빌드한 JS·CSS. 내용이 바뀌면 파일 이름도 바뀌므로 브라우저가 다시 묻지 않아도 된다."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 app = FastAPI(title="Pyxis Company Dashboard API", version="1.1.0")
 app.add_middleware(GZipMiddleware, minimum_size=1_000)
+app.mount("/assets", BuiltFiles(directory=DIST_DIR / "assets", check_dir=False), name="assets")
 # 배경 영상은 브라우저가 나눠 받을 수 있어야 해서 StaticFiles로 붙인다
-for name in ("assets", "hero"):
-    app.mount(f"/{name}", StaticFiles(directory=DIST_DIR / name, check_dir=False), name=name)
+app.mount("/hero", StaticFiles(directory=DIST_DIR / "hero", check_dir=False), name="hero")
 pipeline = PipelineControl()
 
 
@@ -372,7 +382,8 @@ def dashboard() -> FileResponse:
             status_code=404,
             detail="화면이 아직 만들어지지 않았습니다. dashboard_src에서 npm ci && npm run build 를 실행하세요.",
         )
-    return FileResponse(index_path)
+    # 새로 빌드하면 바로 새 화면이 뜨도록, 첫 페이지는 열 때마다 바뀌었는지 확인하게 한다
+    return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.svg", include_in_schema=False)
