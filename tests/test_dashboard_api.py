@@ -193,6 +193,25 @@ class DatabaseDownTest(unittest.TestCase):
                     self.assertIn("DB에 연결할 수 없습니다", response.json()["detail"])
 
 
+class BuiltPageTest(unittest.TestCase):
+    """새로 빌드한 화면이 바로 보이도록, 브라우저가 무엇을 기억해도 되는지 알린다."""
+
+    def test_only_hashed_files_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            dist = Path(folder)
+            (dist / "index.html").write_text("<html></html>", encoding="utf-8")
+            (dist / "index-abc123.js").write_text("1", encoding="utf-8")
+            built = dashboard_api.BuiltFiles(directory=dist)
+            with mock.patch.object(dashboard_api, "DIST_DIR", dist):
+                page = client().get("/")
+            script = TestClient(built).get("/index-abc123.js")
+            again = TestClient(built).get("/index-abc123.js", headers={"if-none-match": script.headers["etag"]})
+        self.assertEqual((page.status_code, page.headers["cache-control"]), (200, "no-cache"))
+        self.assertEqual((script.status_code, again.status_code), (200, 304))
+        for response in (script, again):
+            self.assertIn("immutable", response.headers["cache-control"])
+
+
 class PipelineAccessTest(unittest.TestCase):
     def setUp(self) -> None:
         self.pipeline = self.enterContext(mock.patch.object(dashboard_api, "pipeline"))
