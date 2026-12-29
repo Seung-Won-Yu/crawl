@@ -12,7 +12,7 @@ import math
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Iterable, NamedTuple
 
 from psycopg2 import sql
 from psycopg2.extras import execute_values
@@ -482,85 +482,52 @@ def seed_missing_bzno_status(connection) -> int:
     return inserted
 
 
-def pending_status_rows(connection, limit: int) -> list[tuple[str, str]]:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            r"""
-            SELECT p.crno,
-                   regexp_replace(p.bzno, '\D', '', 'g') AS bzno
+class StatusTargets(NamedTuple):
+    """국세청에 영업 상태를 물어볼 기업. 숫자가 있는 사업자번호만 고른다."""
+
+    where: str
+    order: str
+    params: tuple[Any, ...] = ()
+
+    def _select(self, columns: str) -> str:
+        return rf"""
+            SELECT {columns}
             FROM public.preprocessed p
             LEFT JOIN public.company_status s ON s.crno = p.crno
-            WHERE s.crno IS NULL
+            WHERE {self.where}
               AND NULLIF(regexp_replace(COALESCE(p.bzno, ''), '\D', '', 'g'), '') IS NOT NULL
-            ORDER BY p.crno
-            LIMIT %s
-            """,
-            (limit,),
-        )
-        return [(str(crno), str(bzno)) for crno, bzno in cursor.fetchall()]
+        """
+
+    def count(self, connection) -> int:
+        with connection.cursor() as cursor:
+            cursor.execute(self._select("count(*)"), self.params)
+            return int(cursor.fetchone()[0])
+
+    def rows(self, connection, limit: int) -> list[tuple[str, str]]:
+        columns = r"p.crno, regexp_replace(p.bzno, '\D', '', 'g')"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"{self._select(columns)} ORDER BY {self.order} LIMIT %s", (*self.params, limit)
+            )
+            return [(str(crno), str(bzno)) for crno, bzno in cursor.fetchall()]
 
 
-def count_pending_status(connection) -> int:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT count(*)
-            FROM public.preprocessed p
-            LEFT JOIN public.company_status s ON s.crno = p.crno
-            WHERE s.crno IS NULL
-            """
-        )
-        return int(cursor.fetchone()[0])
+NEVER_CHECKED = StatusTargets("s.crno IS NULL", "p.crno")
 
 
-# 폐업자는 되돌아오지 않으므로 재확인 대상에서 제외한다.
-REFRESH_ELIGIBLE_STATUSES = ("계속사업자", "휴업자", "Unknown")
-
-
-def pending_refresh_rows(connection, days: int, limit: int) -> list[tuple[str, str]]:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            r"""
-            SELECT p.crno,
-                   regexp_replace(p.bzno, '\D', '', 'g') AS bzno
-            FROM public.preprocessed p
-            JOIN public.company_status s ON s.crno = p.crno
-            WHERE s.status = ANY(%s)
-              AND s.checked_at < CURRENT_DATE - %s
-              AND NULLIF(regexp_replace(COALESCE(p.bzno, ''), '\D', '', 'g'), '') IS NOT NULL
-            ORDER BY s.checked_at, p.crno
-            LIMIT %s
-            """,
-            (list(REFRESH_ELIGIBLE_STATUSES), days, limit),
-        )
-        return [(str(crno), str(bzno)) for crno, bzno in cursor.fetchall()]
-
-
-def count_pending_refresh(connection, days: int) -> int:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            r"""
-            SELECT count(*)
-            FROM public.preprocessed p
-            JOIN public.company_status s ON s.crno = p.crno
-            WHERE s.status = ANY(%s)
-              AND s.checked_at < CURRENT_DATE - %s
-              AND NULLIF(regexp_replace(COALESCE(p.bzno, ''), '\D', '', 'g'), '') IS NOT NULL
-            """,
-            (list(REFRESH_ELIGIBLE_STATUSES), days),
-        )
-        return int(cursor.fetchone()[0])
+def checked_before(days: int) -> StatusTargets:
+    # 폐업자는 되돌아오지 않으므로 재확인 대상에서 제외한다.
+    return StatusTargets(
+        "s.status = ANY(%s) AND s.checked_at < CURRENT_DATE - %s",
+        "s.checked_at, p.crno",
+        (["계속사업자", "휴업자", "Unknown"], days),
+    )
 
 
 def update_statuses(
-    connection,
-    args: argparse.Namespace,
-    *,
-    label: str,
-    next_rows: Callable[[int], list[tuple[str, str]]],
-    total: int,
-) -> None:
-    """next_rows가 비거나 --max-status-batches에 닿을 때까지 국세청 상태를 받아 저장한다."""
+    connection, args: argparse.Namespace, *, label: str, targets: StatusTargets, total: int
+) -> bool:
+    """대상이 없어지거나 --max-status-batches에 닿을 때까지 상태를 받아 저장한다. 다 끝냈으면 True."""
     key = config.service_key()
     limit = args.max_status_batches
     batches_done = rows_done = 0
@@ -568,7 +535,7 @@ def update_statuses(
         batch_count = args.status_workers * 4
         if limit is not None:
             batch_count = min(batch_count, limit - batches_done)
-        pending = next_rows(batch_count * args.status_batch_size)
+        pending = targets.rows(connection, batch_count * args.status_batch_size)
         if not pending:
             break
         results = public_api.run_bounded(
@@ -583,40 +550,32 @@ def update_statuses(
             if batches_done % 20 == 0:
                 print(f"진행: {label} {rows_done:,}/{total:,}개", flush=True)
     print(f"{label} 끝: 이번에 {rows_done:,}개", flush=True)
+    return targets.count(connection) == 0
 
 
 def rebuild_company_status(args: argparse.Namespace) -> bool:
     connection = connect()
     try:
         seeded = seed_missing_bzno_status(connection)
-        total = count_pending_status(connection)
+        total = NEVER_CHECKED.count(connection)
         print(f"영업 상태: 처음 확인할 기업 {total:,}개, 사업자번호가 없는 기업 {seeded:,}개", flush=True)
-        update_statuses(
-            connection,
-            args,
-            label="영업 상태 확인",
-            next_rows=lambda limit: pending_status_rows(connection, limit),
-            total=total,
+        return update_statuses(
+            connection, args, label="영업 상태 확인", targets=NEVER_CHECKED, total=total
         )
-        return count_pending_status(connection) == 0
     finally:
         connection.close()
 
 
 def refresh_company_status(args: argparse.Namespace) -> bool:
     """전체 재구축 없이, 오래된 계속사업자/휴업자 상태만 재확인한다."""
+    targets = checked_before(args.refresh_days)
     connection = connect()
     try:
-        total = count_pending_refresh(connection, args.refresh_days)
+        total = targets.count(connection)
         print(f"영업 상태: 확인한 지 {args.refresh_days}일이 넘어 다시 볼 기업 {total:,}개", flush=True)
-        update_statuses(
-            connection,
-            args,
-            label="오래된 상태 다시 확인",
-            next_rows=lambda limit: pending_refresh_rows(connection, args.refresh_days, limit),
-            total=total,
+        return update_statuses(
+            connection, args, label="오래된 상태 다시 확인", targets=targets, total=total
         )
-        return count_pending_refresh(connection, args.refresh_days) == 0
     finally:
         connection.close()
 
