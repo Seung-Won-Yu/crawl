@@ -16,10 +16,13 @@ PostgreSQL(`ax_consult`)을 가운데 두고 **원천 정리 → 연락처 수�
                         company_facets (필터 캐시) ──> 대시보드 (FastAPI + React)
 ```
 
-## 1. 화면만 먼저 보기 (DB·키 없이)
+## 1. 받아서 화면만 먼저 보기 (DB·키 없이)
+
+Git과 Node.js 22가 있으면 된다.
 
 ```bash
-cd dashboard_src
+git clone https://github.com/Seung-Won-Yu/crawl.git
+cd crawl/dashboard_src
 npm ci
 npm run demo
 ```
@@ -30,12 +33,13 @@ npm run demo
 
 먼저 깔아 둘 것 (컴퓨터마다 한 번):
 
+- Git — 저장소를 받고 새 버전으로 올릴 때(`git pull`) 쓴다
 - Python 3.12 또는 3.11 (3.13부터는 `requirements.txt`의 numpy가 바로 설치되지 않는다)
 - Node.js 22 권장 (20.19 이상이면 된다)
 - PostgreSQL 16 — 설치할 때 정한 비밀번호를 적어 둔다
 - Chrome 또는 Edge — 자바스크립트로 그려지는 홈페이지를 읽을 때 쓴다. 없으면 그 기업의 연락처를 덜 찾는다
 
-그다음은 켤 때마다 파일 하나만 더블클릭한다. 필요한 것을 설치하고, 화면을 만들고, 서버를 켜고, 브라우저를 연다.
+그다음은 받은 `crawl` 폴더에서 켤 때마다 파일 하나만 더블클릭한다. 필요한 것을 설치하고, 화면을 만들고, 서버를 켜고, 브라우저를 연다.
 두 번째부터는 바뀐 것만 다시 하므로 바로 켜진다.
 
 | | 더블클릭 | 명령으로 |
@@ -46,6 +50,14 @@ npm run demo
 
 주소는 **http://127.0.0.1:8000**. 끌 때는 그 창에서 Ctrl+C를 누른다. 포트를 바꾸려면 환경변수 `PYXIS_PORT`를 준다.
 새 버전을 받은 뒤에는 서버를 껐다가 같은 파일로 다시 켜고, **연결 설정 → DB 준비 → 다시 실행**을 한 번 누른다.
+
+아래에 나오는 `python` 명령은 한 번 켜서 설치가 끝난 뒤, 저장소 폴더에서 `.venv`를 켜고 실행한다. 켜지 않으면
+`python`을 찾지 못하거나 패키지가 없다고 나온다.
+
+| | `.venv` 켜기 |
+|---|---|
+| Windows (명령 프롬프트) | `.venv\Scripts\activate.bat` |
+| macOS·Linux | `source .venv/bin/activate` |
 
 ## 3. 연결하고 자료 준비하기
 
@@ -68,6 +80,25 @@ npm run demo
   열려면 `.env`에 `DASHBOARD_ALLOW_REMOTE_PIPELINE=1`을 넣는다. 로그인 기능이 없으므로 주소를 아는 사람은 누구나 실행할 수 있게 된다.
   앞에 nginx 같은 중계 서버를 두면 `X-Forwarded-For`를 넘기게 설정한다. 넘기지 않으면 다른 컴퓨터의 요청을 구분하지 못한다.
 - 조회 화면에도 로그인이 없다. 외부에 주소를 공유하면 연락처까지 그대로 보인다.
+
+### 쓰던 자료를 다른 컴퓨터로 옮기기
+
+저장소에는 코드만 있다. `.env`(DB 비밀번호 `POSTGRES_PASSWORD`, 공공데이터 키 `API_SERVICE_KEY`)와 DB는 컴퓨터마다 따로다.
+키는 새 컴퓨터의 **연결 설정**에서 다시 넣는다. 기업 목록과 재무는 새로 받아도 되지만, 모아 둔 연락처는 DB에만 있으므로 DB를 옮긴다.
+
+1. 쓰던 컴퓨터에서 파일로 뽑는다.
+   ```bash
+   pg_dump -h 127.0.0.1 -U postgres -Fc -f ax_consult.dump ax_consult
+   ```
+2. 새 컴퓨터에서 서버를 켜고 **연결 설정**에서 DB 연결을 저장한 뒤 *DB 준비*를 누른다.
+3. 파일을 새 컴퓨터로 옮겨 넣는다. **새 컴퓨터의 `ax_consult`에 있던 자료는 이 파일의 자료로 바뀐다.**
+   ```bash
+   pg_restore -h 127.0.0.1 -U postgres -d ax_consult --clean --if-exists ax_consult.dump
+   ```
+4. **연결 설정 → DB 준비 → 다시 실행**을 누른다.
+
+Windows에서 `pg_dump`를 찾지 못하면 `"C:\Program Files\PostgreSQL\16\bin\pg_dump.exe"`처럼 전체 경로로 쓴다(`pg_restore`도 같다).
+새 컴퓨터의 PostgreSQL은 쓰던 것과 같은 버전이거나 더 새것이어야 한다. 이 파일에는 연락처가 들어 있으므로 저장소나 공개된 곳에 올리지 않는다.
 
 ## 4. 연락처 수집
 
@@ -97,8 +128,7 @@ python run_pipeline_from_db.py --skip-existing --limit 100  # 아직 수집하�
 
 ## 5. 명령으로 하기
 
-연결 설정의 버튼이 하는 일을 터미널에서도 할 수 있다. 예약 실행에 쓸 때 편하다.
-`.venv`를 켠 뒤(macOS·Linux `source .venv/bin/activate`, Windows `.venv\Scripts\Activate.ps1`) 실행한다.
+연결 설정의 버튼이 하는 일을 터미널에서도 할 수 있다. 예약 실행에 쓸 때 편하다. `.venv`를 켠 뒤 실행한다.
 
 ```bash
 python -m dashboard.prepare database     # DB 준비
@@ -127,6 +157,8 @@ python load_financial_postgres.py --apply                                       
 | `python -m dashboard.static_export` | 서버 없이 볼 화면용 파일. **실제 연락처가 들어가므로 공개된 곳에 올리지 않는다** |
 
 ## 6. 시험
+
+`.venv`를 켠 뒤 실행한다.
 
 ```bash
 python -m unittest discover -s tests -t .
@@ -169,3 +201,20 @@ tests/           시험
 
 연락처 정규화 규칙은 두 곳에 있다. 수집한 값은 `payload/contact_quality.py`, 공공데이터 원문은
 `ax_db_updater/preprocess_sql.py`가 맡는다. 한쪽을 고치면 다른 쪽도 고친다. 시험이 둘을 대조한다.
+
+## 8. 확인한 곳과 다음에 할 일
+
+| 어디서 | 확인한 것 (2026-12-29) |
+|---|---|
+| macOS, 새로 받은 폴더 | 1~3절 순서대로 설치·켜기·연결 설정·자료 준비(임시 DB와 가짜 API), 시험 전체, DB 옮기기 |
+| GitHub의 Windows (영문, PostgreSQL 17) | 시험 전체와 `start.bat`으로 서버 켜기. 고칠 때마다 자동으로 다시 돈다 |
+| 아직 확인하지 못한 것 | 한글 Windows PC, 쓰던 `ax_consult` DB, 실제 공공 API, 실제 사이트 수집 |
+
+1. 쓰던 Windows PC에서 새 버전을 받아 `start.bat`으로 켜고 *DB 준비*를 한 번 누른다. 옛 `.env`는 그대로 쓴다.
+2. 수집을 이어 가기 전에 사람인·비즈노의 이용약관과 robots.txt를 보고 범위를 정한다. 코드에는 robots.txt를 확인하는 기능이 없다.
+3. 2026-12-28 이전 버전은 대표자가 달라도 주소가 비슷하면 같은 회사로 보기도 했다. 그때 모은 연락처에는 다른 회사 것이
+   섞였을 수 있으므로, 2번을 정한 뒤 *신규분만*을 끄고 다시 모은다.
+4. 쓰지 않는 파일을 지울지 정한다: `crawling/run_stage2.py`, `dashboard/build_dashboard_data.py`, `ax_db_updater/raws_json_maker.py`,
+   `ax_db_updater/modules/`, `dashboard_src/src/components/home/HeroScene.tsx`, `dashboard_src/src/components/ui/`의 일부.
+   지우면 `requirements.txt`의 openai·pandas·numpy도 뺄 수 있다(시험용 httpx2는 따로 적는다).
+5. 라이선스를 정한다. 지금은 라이선스 파일이 없다.
