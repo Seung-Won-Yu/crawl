@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => ({
   preview: { proxy: apiProxy },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
 }));
