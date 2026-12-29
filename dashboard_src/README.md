@@ -22,9 +22,11 @@ src/lib/
   pipeline.ts      수집 상태 형식과 실행·중지
   format.ts        숫자·금액·날짜 표시
 src/components/
-  Overview · CompanyList · CompanyDetail · financial    현황, 목록, 상세, 재무 그래프
+  Overview · CompanyDetail · financial                  현황, 상세, 재무 그래프
+  CompanyList · CompanyFilters · CompanyTable           목록, 조회 필터, 표
   PipelinePage · PipelineProgress                       수집 실행, 진행률과 실패 이유
-  charts · AppHeader · home/ · ui/                      공용 그래프, 머리글, 첫 화면, shadcn 부품
+  SettingsPage · RunCard                                연결 설정, 수집과 설정이 함께 쓰는 카드
+  charts · IconChip · AppHeader · home/ · ui/           공용 그래프와 아이콘, 머리글, 첫 화면, shadcn 부품
 src/styles/        theme(색) · base · components · animations. index.css는 순서만 정한다
 demo-data/         표본 자료. 손으로 고치지 말고 루트에서 python -m tests.demo_data로 다시 만든다
 ```

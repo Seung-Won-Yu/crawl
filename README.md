@@ -211,10 +211,11 @@ tests/           시험
 | 아직 확인하지 못한 것 | 한글 Windows PC, 쓰던 `ax_consult` DB, 실제 공공 API, 실제 사이트 수집 |
 
 1. 쓰던 Windows PC에서 새 버전을 받아 `start.bat`으로 켜고 *DB 준비*를 한 번 누른다. 옛 `.env`는 그대로 쓴다.
+   `git pull`이 `data/pipeline_web_runs/`의 파일 때문에 멈추면 `git stash`를 한 번 하고 다시 받는다. 예전에 저장소에
+   잘못 들어 있던 실행 기록이라 새 버전에서는 뺐다.
 2. 수집을 이어 가기 전에 사람인·비즈노의 이용약관과 robots.txt를 보고 범위를 정한다. 코드에는 robots.txt를 확인하는 기능이 없다.
 3. 2026-12-28 이전 버전은 대표자가 달라도 주소가 비슷하면 같은 회사로 보기도 했다. 그때 모은 연락처에는 다른 회사 것이
    섞였을 수 있으므로, 2번을 정한 뒤 *신규분만*을 끄고 다시 모은다.
-4. 쓰지 않는 파일을 지울지 정한다: `crawling/run_stage2.py`, `dashboard/build_dashboard_data.py`, `ax_db_updater/raws_json_maker.py`,
-   `ax_db_updater/modules/`, `dashboard_src/src/components/home/HeroScene.tsx`, `dashboard_src/src/components/ui/`의 일부.
-   지우면 `requirements.txt`의 openai·pandas·numpy도 뺄 수 있다(시험용 httpx2는 따로 적는다).
+4. 쓰지 않는 패키지를 뺀다. `requirements.txt`의 openai·pandas·numpy(시험용 httpx2는 따로 적는다)와
+   `dashboard_src/package.json`의 화면 패키지다. 남아 있어도 화면과 속도에는 영향이 없고 설치만 오래 걸린다.
 5. 라이선스를 정한다. 지금은 라이선스 파일이 없다.
