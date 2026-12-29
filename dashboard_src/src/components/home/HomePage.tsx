@@ -88,6 +88,14 @@ const rise = {
   show: { opacity: 1, y: 0, transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] } },
 } as const;
 
+/** 화면에 들어올 때 한 번 떠오른다 */
+const riseOnScroll = {
+  variants: rise,
+  initial: "hidden",
+  whileInView: "show",
+  viewport: { once: true, margin: "-60px" },
+} as const;
+
 /** 스크롤 진입 감지 — IntersectionObserver가 발화하지 않는 환경도 대비해
  *  즉시 검사 + 스크롤/리사이즈 폴백을 함께 둔다 (CountUp과 같은 방식) */
 function useRevealed<T extends HTMLElement>() {
@@ -402,10 +410,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
             {statCards.map((stat, index) => (
               <motion.div
                 key={stat.label}
-                variants={rise}
-                initial="hidden"
-                whileInView="show"
-                viewport={{ once: true, margin: "-60px" }}
+                {...riseOnScroll}
                 transition={{ delay: index * 0.07 }}
               >
                 <p className="text-[13px] font-medium text-slate-400">{stat.label}</p>
@@ -431,17 +436,13 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
         <section id="regions" className="bg-card">
           <div className="mx-auto max-w-[1320px] px-5 py-12 sm:px-6 lg:py-16">
             <motion.div
-              variants={rise}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, margin: "-60px" }}
+              {...riseOnScroll}
             >
               <RegionMap onSelect={(region) => goToList({ region: [region] })} />
             </motion.div>
           </div>
         </section>
 
-        {/* ─────────── 주요 기능 ─────────── */}
         {/* ─────────── 주요 기능 — 머리글 없이 캔버스가 바로 화면에 걸린다 ─────────── */}
         <section id="features" className="bg-background">
           <h2 className="sr-only">주요 기능</h2>
@@ -459,10 +460,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
           />
           <div className="mx-auto flex max-w-[1320px] flex-col items-start gap-7 px-5 py-16 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:py-20">
             <motion.div
-              variants={rise}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, margin: "-60px" }}
+              {...riseOnScroll}
             >
               <h2 className="text-[26px] font-bold leading-tight tracking-tight sm:text-[32px]">
                 지금 {formatNumber(stats.total)}개 기업 데이터를 탐색해 보세요
@@ -472,10 +470,7 @@ export function HomePage({ goToList, goTo }: HomePageProps) {
               </p>
             </motion.div>
             <motion.div
-              variants={rise}
-              initial="hidden"
-              whileInView="show"
-              viewport={{ once: true, margin: "-60px" }}
+              {...riseOnScroll}
               transition={{ delay: 0.08 }}
               className="flex shrink-0 flex-wrap gap-3"
             >

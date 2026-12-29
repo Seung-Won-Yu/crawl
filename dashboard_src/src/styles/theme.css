@@ -44,9 +44,7 @@
   --ink-muted: #64748b;
   --status-good: #0ca30c;
   --status-warning: #eda100;
-  --status-serious: #ec835a;
   --status-critical: #d93b4a;
-  --delta-good: #006300;
 
   /* YoY 증감 (한국 금융 관례: 상승 빨강 · 하락 파랑) */
   --delta-up: #e0393f;
@@ -62,7 +60,6 @@
 
   /* motion vocabulary — 기본 CSS 이징은 약해서 커스텀 커브 사용 */
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -105,7 +102,6 @@
   --viz-axis: #52627e;
   --ink-muted: #adbaca;
   --status-warning: #fab219;
-  --delta-good: #0ca30c;
   --delta-up: #f1575e;
   --delta-down: #5b9bff;
 }

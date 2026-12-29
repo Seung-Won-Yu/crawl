@@ -31,27 +31,6 @@
   }
 }
 
-/* 히어로 정적 폴백 — 아주 느린 상하 부유 (감속 모션에서는 정지) */
-.hero-float {
-  animation: hero-float 11s ease-in-out infinite;
-}
-/* transform이 아니라 translate 속성을 쓴다 —
-   모바일 중앙정렬(-translate-x-1/2)의 transform을 덮어쓰지 않도록 */
-@keyframes hero-float {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -14px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hero-float {
-    animation: none;
-  }
-}
-
 /* 뷰 전환 진입 모션 — 살짝 아래에서 떠오르며 페이드 인.
    transform/opacity만 애니메이션 (컴포지터 전용 속성). */
 .anim-rise {

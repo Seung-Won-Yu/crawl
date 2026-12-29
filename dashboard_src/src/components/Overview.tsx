@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { IconChip } from "@/components/IconChip";
 import { cn } from "@/lib/utils";
 import {
   type AggRow,
@@ -100,20 +101,6 @@ function StatTile({ label, value, sub, tone, icon, onClick }: StatTileProps) {
   );
 }
 
-/* ---------------- card header icon chip ---------------- */
-
-function CardIcon({ color, children }: { color: string; children: ReactNode }) {
-  return (
-    <span
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-      style={{ backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`, color }}
-      aria-hidden="true"
-    >
-      {children}
-    </span>
-  );
-}
-
 /* ---------------- tinted chart card ----------------
  * 카드 hue를 프레임(상단 액센트 바 + 헤더 틴트 + 보더)에만 입히고
  * 플롯 영역은 card 표면으로 되돌려 막대 읽기를 방해하지 않는다. */
@@ -134,6 +121,31 @@ function ChartCard({ color, children }: { color: string; children: ReactNode }) 
       />
       {children}
     </Card>
+  );
+}
+
+/** 카드 머리글: 아이콘 + 제목 + 한 줄 설명 */
+function CardTop({
+  color,
+  icon,
+  title,
+  children,
+}: {
+  color: string;
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <CardHeader className="pb-3">
+      <div className="flex items-start gap-3">
+        <IconChip color={color}>{icon}</IconChip>
+        <div className="space-y-1">
+          <CardTitle className="text-[15px] font-semibold">{title}</CardTitle>
+          <CardDescription className="text-xs">{children}</CardDescription>
+        </div>
+      </div>
+    </CardHeader>
   );
 }
 
@@ -226,9 +238,9 @@ function RegionCard({ goToList }: OverviewProps) {
     <ChartCard color="var(--viz-blue)">
       <CardHeader className="flex-row items-start justify-between space-y-0 pb-3">
         <div className="flex items-start gap-3">
-          <CardIcon color="var(--viz-blue)">
+          <IconChip color="var(--viz-blue)">
             <MapPin className="h-4 w-4" />
-          </CardIcon>
+          </IconChip>
           <div className="space-y-1">
             {drillRegion ? (
               <>
@@ -304,19 +316,9 @@ function IndustryCard({ goToList }: OverviewProps) {
 
   return (
     <ChartCard color="var(--viz-aqua)">
-      <CardHeader className="pb-3">
-        <div className="flex items-start gap-3">
-          <CardIcon color="var(--viz-aqua)">
-            <Factory className="h-4 w-4" />
-          </CardIcon>
-          <div className="space-y-1">
-            <CardTitle className="text-[15px] font-semibold">업종별 기업 분포</CardTitle>
-            <CardDescription className="text-xs">
-              업종을 선택하면 해당 기업 목록으로 이동합니다
-            </CardDescription>
-          </div>
-        </div>
-      </CardHeader>
+      <CardTop color="var(--viz-aqua)" icon={<Factory className="h-4 w-4" />} title="업종별 기업 분포">
+        업종을 선택하면 해당 기업 목록으로 이동합니다
+      </CardTop>
       <CardContent className="pb-4">
         <BarList data={data} total={stats.total} color="var(--viz-aqua)" />
         <FoldToggle
@@ -344,17 +346,9 @@ function ScaleCard({ goToList }: OverviewProps) {
 
   return (
     <ChartCard color="var(--viz-orange)">
-      <CardHeader className="pb-3">
-        <div className="flex items-start gap-3">
-          <CardIcon color="var(--viz-orange)">
-            <Layers className="h-4 w-4" />
-          </CardIcon>
-          <div className="space-y-1">
-            <CardTitle className="text-[15px] font-semibold">기업 규모</CardTitle>
-            <CardDescription className="text-xs">기업 유형 분류 기준</CardDescription>
-          </div>
-        </div>
-      </CardHeader>
+      <CardTop color="var(--viz-orange)" icon={<Layers className="h-4 w-4" />} title="기업 규모">
+        기업 유형 분류 기준
+      </CardTop>
       <CardContent className="pb-4">
         <BarList data={data} total={stats.total} color="var(--viz-orange)" />
       </CardContent>
@@ -399,17 +393,9 @@ function CoverageCard() {
 
   return (
     <ChartCard color="var(--viz-violet)">
-      <CardHeader className="pb-3">
-        <div className="flex items-start gap-3">
-          <CardIcon color="var(--viz-violet)">
-            <Gauge className="h-4 w-4" />
-          </CardIcon>
-          <div className="space-y-1">
-            <CardTitle className="text-[15px] font-semibold">연락처 · 정보 보유율</CardTitle>
-            <CardDescription className="text-xs">전체 기업 대비 보유 비율</CardDescription>
-          </div>
-        </div>
-      </CardHeader>
+      <CardTop color="var(--viz-violet)" icon={<Gauge className="h-4 w-4" />} title="연락처 · 정보 보유율">
+        전체 기업 대비 보유 비율
+      </CardTop>
       <CardContent className="pb-5">
         <MeterList data={data} total={stats.total} />
       </CardContent>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { IconChip } from "@/components/IconChip";
 import { cn } from "@/lib/utils";
 
 /* 데이터 수집과 연결 설정 화면이 함께 쓰는 조각 */
@@ -63,13 +64,7 @@ export function SectionCard({
       <span className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: color }} aria-hidden="true" />
       <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
         <span className="flex items-center gap-2.5">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{ backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`, color }}
-            aria-hidden="true"
-          >
-            {icon}
-          </span>
+          <IconChip color={color}>{icon}</IconChip>
           <span className="text-sm font-semibold">{title}</span>
         </span>
         {right}
